@@ -2985,3 +2985,15 @@ WARN  year        Page returned no rows and is not a 'no results' page — fetch
 （`download_progress.json`），两处读点（全库索引、候选身份校验）改用 `_declared_filenames()`：
 **两边的候选都列出来**，由"文件是否真的在"来挑 —— 这比"谁优先"更可靠，因为进度记录可能过时，
 meta 里的旧 `local_filename` 也可能过时。
+
+## 2026-11-11：依赖升级后的三处适配
+
+1. **bibtexparser 2.x**：scholarly 只在 build/parse BibTeX 时用它，而我们根本不碰 BibTeX —— 但
+   模块顶层的 import 会在 `import scholarly` 时就炸。所以补的是**名字**（`BibDatabase` /
+   `BibTexParser` / `loads` / `dumps`），不是解析器：v1 的字典形状与 v2 的 `Entry` 互转十几行就够，
+   另加一份"1.x 直接空操作"的判断，避免覆盖它自己的实现。放在 `code/` 里而不是改 site-packages，
+   是因为下游（阶段 2 / 3.x）也可能 import scholarly。
+2. **httpx 0.28**：本项目只用 `Client(http2=…, event_hooks=…)`；0.28 移除的是 `proxies=`，而
+   scholarly 只在它自己的代理模式里传它（我们用环境变量桥接代理，从不启用）。所以 pin 改成区间。
+3. **解释器路径**：`~/miniforge3` 换成 Homebrew 的 conda（`/opt/homebrew/Caskroom/…`）后，写死路径的
+   脚本全部失效。统一改成"探测 + 兜底问 conda"，不再依赖某台机器的安装位置。

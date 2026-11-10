@@ -45,9 +45,15 @@ def configure_third_party_env():
     This is library plumbing, not project configuration: the values are never
     read back by this project.  ``setdefault`` keeps an operator's explicit
     shell setting intact.
+
+    Also installs the bibtexparser 2.x compatibility shim **before** anything
+    imports ``scholarly`` (it imports ``bibtexparser.bibdatabase`` at module
+    level, which only exists in 1.x).
     """
     for key, value in _LIBRARY_ENV_DEFAULTS.items():
         os.environ.setdefault(key, value)
+    from code.bibtex_compat import install as _install_bibtex_compat
+    _install_bibtex_compat()
 
 
 # ---- NO_PROXY normalisation ----------------------------------------------

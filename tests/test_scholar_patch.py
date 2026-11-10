@@ -740,11 +740,13 @@ class StartupRobustnessTests(FetcherTestCase):
 
         A clean `pip install -r requirements.txt` must pull h2 in, otherwise the
         crawler raises ImportError the moment it builds its first session.
+        版本用区间（0.27–0.28 都验过），但 extra 必须在。
         """
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "requirements.txt"), "r", encoding="utf-8") as f:
             requirements = f.read()
-        self.assertIn("httpx[http2]==", requirements)
+        self.assertIn("httpx[http2]", requirements)
+        self.assertIn(">=0.27", requirements)
 
 
 if __name__ == '__main__':

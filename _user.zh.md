@@ -3920,3 +3920,9 @@ module 随年份走，与逐页进度行同一形状）；紧邻的两条决定�
 - 阶段 2：`save_citations_meta()` / `_sync_own_meta_fields()` / `_write_citations_meta_full()` 及
   其 5 个辅助函数、8 个调用点全部删除；`citations_meta.json` 只读。它的读点改读自己的
   `download_progress.json`（旧库回落 meta 里残留的 `local_filename`）。
+
+**你的问题**："我因为升级更新了一些库的接口，请帮我更新一下代码，以适配新的包和环境。遇到的问题是：
+`ModuleNotFoundError: No module named 'bibtexparser.bibdatabase'`。"
+
+已处理：新增 `code/bibtex_compat.py`（bibtexparser 2.x 上补出 scholarly 需要的 1.x 名字），
+`requirements.txt` 的 httpx 从精确 pin 改为 `>=0.27,<0.29`，根脚本改为自动探测解释器路径。

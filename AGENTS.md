@@ -218,6 +218,13 @@ google-scholar-citation-crawler/
 - `code/common.py`：通用工具与向后兼容 re-export（常量本体在 `config.py`）。
 - `code/lib_env.py`：第三方库环境摆设、`NO_PROXY` 规范化、代理环境桥接（唯一接触
   `os.environ` 的模块）。
+- `code/bibtex_compat.py`：bibtexparser 2.x 的兼容层。scholarly 1.7.11 在模块顶层就
+  `from bibtexparser.bibdatabase import BibDatabase`，而这个名字在 2.x 里已经没了
+  （`Library` / `Entry` / `parse_string` / `write_string` 取代了它），于是 `import scholarly`
+  直接 `ModuleNotFoundError`。本模块在 2.x 上补出 1.x 的四个名字（`bibdatabase.BibDatabase`、
+  `bparser.BibTexParser`、`loads`、`dumps`），内部转成 2.x 的对象；1.x 时是空操作。
+  导入即安装，`code/lib_env.configure_third_party_env()` 也会显式调一次，保证**先于**
+  任何 `import scholarly`。
 - `code/log_utils.py`：结构化日志；`run_log` 是结构性日志的唯一出口。
 - `code/page_visit.py`：逐页错误恢复（重试、冷却、验证码提示、代理切换）；对 detail 类页面的
   404/410 抛 `RecordUnavailable`。
@@ -732,9 +739,12 @@ stubbed in `tests/conftest.py`).
 
 ## Dependencies and runtime assumptions
 
-- `httpx[http2]==0.27.2` is pinned for compatibility with the current scholarly integration; the
-  `[http2]` extra is what installs `h2`, without which `httpx.Client(http2=True)` raises
-  `ImportError`.
+- `httpx[http2]>=0.27,<0.29`（`[http2]` extra 装上 `h2`，否则 `httpx.Client(http2=True)` 会
+  `ImportError`）。0.28 去掉了 `proxies=` 等 0.27 的写法；本项目只用
+  `Client(http2=…, event_hooks=…)`，两种都兼容。scholarly 1.7.11 只在启用它自己的代理模式时
+  才传 `proxies=`，而我们从不用它（代理由环境变量桥接）。
+- **bibtexparser 1.x / 2.x 都能 import**：scholarly 1.7.11 仍按 1.x 写，装了 2.x 时由
+  `code/bibtex_compat.py` 补出缺失的名字（见「模块职责」）。本项目自己不解析 BibTeX。
 - **本程序不要求任何环境变量**。代理优先来自 `--proxy-url` / `--no-proxy`，其次
   `crawler_config.json` 的 `proxy_url` / `no_proxy`（本机文件，gitignored），最后才回退到系统的
   `https_proxy` / `http_proxy` / `no_proxy`（HTTP 生态通用约定，`httpx` / `requests` 自身也读）。

@@ -3262,3 +3262,19 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   语义（`_declared_filenames()`）。
 - **测试**：阶段 1 加 3 例（零引用写 `[]`、幂等、退役条目不被清空）；阶段 2 删掉 2 个只测旧写入行为
   的用例文件/类，端到端断言改为"阶段 2 不产生 meta"。
+
+### 2026-11-11：适配升级后的依赖（bibtexparser 2.x / httpx 0.28 / Python 3.15）
+
+- **症状**：`import scholarly` 直接失败 —— `ModuleNotFoundError: No module named
+  'bibtexparser.bibdatabase'`（环境里 bibtexparser 已是 2.1.0）。
+- **根因**：scholarly 1.7.11（PyPI 最新）仍按 1.x 写，模块顶层 `from bibtexparser.bibdatabase import
+  BibDatabase`；2.x 把它换成了 `Library` / `Entry` / `parse_string` / `write_string`。
+- **改动**：新增 `code/bibtex_compat.py` —— 2.x 上补出 `bibdatabase.BibDatabase`、
+  `bparser.BibTexParser`、`loads`、`dumps`（v1 字典 ⇄ v2 `Entry` 转换）；1.x 时空操作。导入即安装，
+  `code/lib_env.configure_third_party_env()` 再显式调一次，保证先于任何 `import scholarly`。
+- **依赖**：`requirements.txt` 的 `httpx[http2]==0.27.2` 改为 `>=0.27,<0.29`（本项目只用
+  `Client(http2=…, event_hooks=…)`；scholarly 只在它自己的代理模式里传已移除的 `proxies=`）。
+- **脚本**：`run_all_tests.sh` / `preflight.sh` / `merge_analysis/run.sh` 不再写死
+  `~/miniforge3/envs/scholar/bin/python`，改为 `find_scholar_python()` 探测（SCHOLAR_PYTHON →
+  已激活的 scholar → 常见安装位置 → 问 conda）；`citation_analysis_info/run.sh` 的候选列表补上新位置。
+- **测试**：新增 `tests/test_bibtex_compat.py`（6 例）；requirements 守卫改为"区间 + http2 extra"。

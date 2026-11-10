@@ -82,15 +82,20 @@ caching, resume after interruption, and outputs both JSON and Excel files.
 ## Requirements
 
 - Python 3.8+
-- Dependencies: `scholarly>=1.7, openpyxl>=3.1, httpx[http2]==0.27.2`
+- Dependencies: `scholarly>=1.7, openpyxl>=3.1, httpx[http2]>=0.27,<0.29`
 
 ```bash
 pip install -r requirements.txt
 ```
 
-> **Note**: `httpx` is pinned to `0.27.2` for compatibility with `scholarly 1.7.11`. Newer versions
-> break internal session handling. The `[http2]` extra is required: the crawler builds its sessions with
+> **Note**: `httpx` is allowed in `0.27`–`0.28`; only `Client(http2=…, event_hooks=…)` is used, and
+> scholarly passes its removed `proxies=` argument solely in its own proxy mode (which this crawler never
+> enables). The `[http2]` extra is required: the crawler builds its sessions with
 > `httpx.Client(http2=True)`, which raises `ImportError` when the `h2` package is missing.
+>
+> **Note**: `bibtexparser` may be `1.x` or `2.x`. `scholarly 1.7.11` still imports
+> `bibtexparser.bibdatabase`, a module that `2.x` removed, so `code/bibtex_compat.py` puts the 1.x names
+> back on top of the 2.x API at import time (the crawler itself never parses BibTeX).
 >
 > **Note**: A `NO_PROXY` / `no_proxy` entry that wraps an IPv6 literal in brackets (e.g. `[::1]`, common
 > on macOS when a local proxy is running) is normalised automatically before `scholarly` is imported

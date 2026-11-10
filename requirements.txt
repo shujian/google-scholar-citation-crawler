@@ -1,3 +1,6 @@
 scholarly>=1.7
 openpyxl>=3.1
-httpx[http2]==0.27.2
+# httpx 0.28 去掉了 `proxies=` 等 0.27 的写法；本项目只用 Client(http2=…, event_hooks=…)
+# 与 transport，两种情况都兼容。scholarly 1.7.11 只在启用它自己的代理模式时才会传
+# `proxies=`（我们从不用），所以允许 0.27–0.28。
+httpx[http2]>=0.27,<0.29
