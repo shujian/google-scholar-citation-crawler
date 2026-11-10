@@ -3278,3 +3278,11 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   `~/miniforge3/envs/scholar/bin/python`，改为 `find_scholar_python()` 探测（SCHOLAR_PYTHON →
   已激活的 scholar → 常见安装位置 → 问 conda）；`citation_analysis_info/run.sh` 的候选列表补上新位置。
 - **测试**：新增 `tests/test_bibtex_compat.py`（6 例）；requirements 守卫改为"区间 + http2 extra"。
+
+### 2026-11-11：文档统一"推荐 scholar conda 环境，pip 也可"
+
+- **背景**：各级文档里的环境准备互相矛盾（有的只写 pip、有的写"只用 conda 不用 pip"），也没写没有 conda 时怎么办。
+- **改动**：`README.md`「Requirements」与 `AGENTS.md`「Dependencies and runtime assumptions」统一为：
+  推荐建一个名叫 `scholar` 的 conda 环境（Python ≥ 3.10，建议 3.11），每个阶段 `pip install -r
+  requirements.txt` 装进同一个环境；**没有 conda 时用 venv + pip 同样支持**，只要
+  `export SCHOLAR_PYTHON=<venv>/bin/python`。同时把 "Python 3.8+" 更正为 3.10+（代码用了 `str | None`）。

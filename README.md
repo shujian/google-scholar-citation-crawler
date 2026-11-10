@@ -81,11 +81,27 @@ caching, resume after interruption, and outputs both JSON and Excel files.
 
 ## Requirements
 
-- Python 3.8+
+- Python 3.10+ (3.11 recommended)
 - Dependencies: `scholarly>=1.7, openpyxl>=3.1, httpx[http2]>=0.27,<0.29`
 
+**Recommended:** install them into one conda environment named `scholar`, shared with the rest of
+the pipeline (stages 2 / 3.a.1 / 3.a.2 / 3.b) — every stage has its own `requirements.txt`, so create
+the env once and `pip install -r` each stage:
+
 ```bash
+conda create -n scholar python=3.11 -y && conda activate scholar
 pip install -r requirements.txt
+```
+
+**No conda?** A plain venv works just as well — nothing in this repo depends on conda:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+# scripts across the pipeline look for the interpreter in this order:
+#   $SCHOLAR_PYTHON → an activated `scholar` env → the usual conda install locations → conda
+# so point them at the venv when you use one:
+export SCHOLAR_PYTHON="$(pwd)/.venv/bin/python"
 ```
 
 > **Note**: `httpx` is allowed in `0.27`–`0.28`; only `Client(http2=…, event_hooks=…)` is used, and

@@ -3926,3 +3926,9 @@ module 随年份走，与逐页进度行同一形状）；紧邻的两条决定�
 
 已处理：新增 `code/bibtex_compat.py`（bibtexparser 2.x 上补出 scholarly 需要的 1.x 名字），
 `requirements.txt` 的 httpx 从精确 pin 改为 `>=0.27,<0.29`，根脚本改为自动探测解释器路径。
+
+**你的要求**："请关注一下项目各级别的文档，注意建议的运行环境是建立一个叫 scholar 的 conda 环境，并安装对应的
+package。如果没有办法使用 conda，也可以使用 pip 进行安装。"
+
+已把根 `README.md` / `AGENTS.md` 与本仓库 `README.md` / `AGENTS.md` 统一成：推荐的 `scholar` conda 环境
+（每阶段 `pip install -r requirements.txt` 装进去）+ 无 conda 时的 venv + `SCHOLAR_PYTHON` 兜底。

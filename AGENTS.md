@@ -739,6 +739,10 @@ stubbed in `tests/conftest.py`).
 
 ## Dependencies and runtime assumptions
 
+- **推荐环境**：一个名叫 `scholar` 的 conda 环境（Python ≥ 3.10，建议 3.11），整条流水线共用；
+  本仓库用 `pip install -r requirements.txt` 装进它即可。**没有 conda 也行**：普通 venv + pip 完全支持，
+  各阶段脚本按 `SCHOLAR_PYTHON` → 已激活的 `scholar` → 常见 conda 安装位置 → 问 conda 的顺序找解释器，
+  用 venv 时 `export SCHOLAR_PYTHON=…/.venv/bin/python` 一次即可。
 - `httpx[http2]>=0.27,<0.29`（`[http2]` extra 装上 `h2`，否则 `httpx.Client(http2=True)` 会
   `ImportError`）。0.28 去掉了 `proxies=` 等 0.27 的写法；本项目只用
   `Client(http2=…, event_hooks=…)`，两种都兼容。scholarly 1.7.11 只在启用它自己的代理模式时
