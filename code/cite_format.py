@@ -203,9 +203,13 @@ def parse_cite_page(source):
 #: `apply_chicago_correction()` 写回条目，下游按标题配对时就会报成"缺引用"。
 _QUOTED_TITLE_RE = re.compile(r'[“"](?P<title>.+)[”"]')
 #: 尾部的括号年份 `(2024)` / `[2024]`，允许尾随标点
-_TRAILING_PAREN_YEAR_RE = re.compile(r'[\\(\[]\s*((?:19|20)\d{2})\s*[\\)\]]\s*[.,;]?\s*$')
-#: 尾部的裸年份 `… 2024.`
-_TRAILING_BARE_YEAR_RE = re.compile(r'(?<![\d])((?:19|20)\d{2})\s*[.,;]?\s*$')
+_TRAILING_PAREN_YEAR_RE = re.compile(r'[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]\s*[.,;]?\s*$')
+#: 任意位置的括号年份 `… (2022): 1897-1907.` —— 分页区间会以「年份模样」收尾，而真正的
+#: 年份在括号里（`Automation and Remote Control 83, no. 12 (2022): 1897-1907`）。
+_PAREN_YEAR_RE = re.compile(r'[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]')
+#: 尾部的裸年份 `… 2024.`；**不是分页区间的尾巴**（`1897-1907` / `1897 – 1907`）。
+_TRAILING_BARE_YEAR_RE = re.compile(r'(?<![\d\-\u2013\u2014])(?<![-\u2013\u2014] )(?<![\d])'
+                                   r'((?:19|20)\d{2})\s*[.,;]?\s*$')
 
 
 def parse_format_parts(text):
@@ -222,9 +226,14 @@ def parse_format_parts(text):
     if year_match:
         year, tail = year_match.group(1), tail[:year_match.start()].strip()
     else:
-        year_match = _TRAILING_BARE_YEAR_RE.search(tail)
-        if year_match:
-            year, tail = year_match.group(1), tail[:year_match.start()].strip()
+        # 括号年份不在末尾（后面还跟着卷期/页码）→ 仍以它为准，venue 原样保留
+        paren_year = _PAREN_YEAR_RE.search(tail)
+        if paren_year:
+            year = paren_year.group(1)
+        else:
+            year_match = _TRAILING_BARE_YEAR_RE.search(tail)
+            if year_match:
+                year, tail = year_match.group(1), tail[:year_match.start()].strip()
     return {'authors': authors, 'title': title,
             'venue': tail.strip().rstrip('.').strip(), 'year': year}
 

@@ -3286,3 +3286,18 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   推荐建一个名叫 `scholar` 的 conda 环境（Python ≥ 3.10，建议 3.11），每个阶段 `pip install -r
   requirements.txt` 装进同一个环境；**没有 conda 时用 venv + pip 同样支持**，只要
   `export SCHOLAR_PYTHON=<venv>/bin/python`。同时把 "Python 3.8+" 更正为 3.10+（代码用了 `str | None`）。
+
+### 2026-11-11：1907/1908 这类"脏年份"不再进年份计划
+
+- **现象**：paper 2（2017 年）的年份计划是 1907–2026，1908–1916 每年发一次 `as_ylo=` 全 0 行；
+  缓存里还真的有一条 `year=1907` 的引用（2022 年的机器翻译论文）。
+- **根因**：①该行的 Chicago 串是 `Automation and Remote Control 83, no. 12 (2022): 1897-1907`，
+  `parse_format_parts()` 的"裸年份"规则把分页区间末尾的 `1907` 当成了年份，并写回条目；
+  ②下一次抓取时**探针失败**（`no year data found on page`），`cache_year_floor()` 退回
+  `min(cached)=1907`，计划被拉长成 1907–2026。
+- **改动**：`parse_format_parts()` 优先取任意位置的括号年份、裸年份不再匹配分页区间
+  （`1897-1907` / `1897 – 1907`）；新增 `plausible_year_floor(pub_year)`（`pub_year - 2`，
+  未知 1990，夹到 `≤ current_year`），`cache_year_floor()` 先按下界过滤缓存，计划起点低于下界时
+  WARN 并夹回；探针完整时，既不在直方图也没有缓存的年份记 `not_in_histogram_skip` 直接跳过。
+- **测试**：`test_cite_format_parts` 新增 2 例（分页区间不是年份 / 只有区间时不给年份）；
+  `test_year_fetch_main` 新增"探针失败也不计划 1907"，并更新"直方图完整时缺失年份跳过"。

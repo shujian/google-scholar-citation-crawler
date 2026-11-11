@@ -43,6 +43,25 @@ class ParseFormatPartsTests(unittest.TestCase):
         self.assertEqual(parts['venue'], 'Proceedings of ACL 2024, pp. 1–10')
         self.assertEqual(parts['year'], '2024')
 
+    def test_a_page_range_is_not_mistaken_for_the_year(self):
+        """`(2022): 1897-1907` → 2022，而不是分页区间的尾巴 1907。
+
+        真实数据里就是这样冒出一条 year=1907 的引用（2017 年的论文），随后年份计划被拉成
+        1907–2026，1908–1916 每年白跑一次 `as_ylo` 请求。
+        """
+        parts = parse_format_parts(
+            'Skachkov, Nikolay Andreevich, and Konstantin V. Vorontsov. '
+            '"Improving the quality of machine translation using the reverse model." '
+            'Automation and Remote Control 83, no. 12 (2022): 1897-1907.')
+        self.assertEqual(parts['year'], '2022')
+        self.assertIn('1897-1907', parts['venue'])
+
+    def test_a_page_range_alone_yields_no_year(self):
+        """只有分页区间、没有任何年份 → 不给年份（宁可空着，也不要 1907）。"""
+        parts = parse_format_parts(
+            'Wang, Hao. "A paper." Journal of Testing 1(2), 1897-1907.')
+        self.assertEqual(parts['year'], '')
+
     def test_bare_trailing_year_is_recognised(self):
         parts = parse_format_parts('Wang, Hao. "A paper." Journal of Testing 2023.')
         self.assertEqual(parts['venue'], 'Journal of Testing')

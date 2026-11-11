@@ -229,9 +229,11 @@ class YearFetchMainTests(FetcherTestCase):
                 prev_scholar_count=1,
             )
 
-        # 2025 is absent from an authoritative histogram + has cache → skipped.
-        # 2026 is absent from the histogram + no cache → fetched (conservative).
-        self.assertEqual(requests, [(2024, 0), (2026, 0)])
+        # 2025 / 2026 are absent from an **authoritative** histogram → skipped, whether or
+        # not the cache has a row for them: the histogram covers every citation, so a year
+        # it does not list has none. (This is what stops a dirty cached year from turning
+        # the plan into 1907–2026 with ~110 empty requests.)
+        self.assertEqual(requests, [(2024, 0)])
         self.assertEqual([c["title"] for c in citations], ["Cached-2025", "New-2024"])
 
     def test_years_without_any_histogram_are_fetched_when_cache_exists(self):
@@ -1284,6 +1286,61 @@ class PlanUsesTheFreshProbeCountsTests(FetcherTestCase):
         _requests, log = self._run({2026: 49})
         self.assertIn("outside the probe's range", log)
         self.assertIn("1907", log)
+
+    def test_a_failed_probe_still_refuses_to_plan_1907(self):
+        """探针**失败**（页面上没有直方图）时，缓存里的 1907 也不能把计划拉回去。
+
+        真实事故：paper 2（2017 年）的探针返回 "no year data found on page"，
+        `cache_year_floor()` 于是退回 `min(cached)` = 1907 —— 计划变成 1907–2026，
+        1908–1916 每年发一次 `as_ylo=1910&as_yhi=1910`，全是 0 行。
+        现在按论文年份给出合理下界（pub_year - 2），低于它的年份一律不进计划。
+        """
+        requests = []
+
+        class FakeIterator:
+            def __init__(self, nav, url):
+                requests.append(int(url.split("as_ylo=")[1].split("&")[0]))
+                self.index = 0
+                self._finished_current_page = False
+                self._items_in_current_page = 0
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise StopIteration
+
+        def failing_probe(citedby_url, fetch_ctx=None, num_citations=None, pub_year=None):
+            if fetch_ctx is not None:
+                fetch_ctx.probed_year_counts = {}
+                fetch_ctx.probed_year_count_complete = False
+            return 2017
+
+        cached = [{"title": f"Old-{y}", "authors": "A", "venue": "V", "year": str(y),
+                   "url": f"u{y}"} for y in (1907, 2090) + tuple(range(2017, 2027))]
+        self.fetcher._probe_citation_start_year = failing_probe
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator), \
+             patch.object(scholar_citation, "datetime") as fake_datetime, \
+             patch("sys.stdout", new_callable=StringIO) as out:
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2026)
+            self.fetcher._fetch_citations_with_progress(
+                citedby_url="/scholar?cites=123",
+                cache_path=None,
+                title="Paper",
+                num_citations=1013,
+                pub_url="https://example.com/paper",
+                pub_year="2017",
+                resume_from=cached,
+                completed_years_in_current_run=[],
+                prev_scholar_count=1013,
+                fetch_policy={"strategy": "year", "pub_year": 2017,
+                              "reason": "at_or_above_year_threshold"},
+            )
+        text = out.getvalue()
+        self.assertFalse([y for y in requests if y < 2015],
+                         f"2015 年之前不该发请求，实际：{sorted(set(requests))}")
+        self.assertNotIn("Year-based plan: 1907", text)
+        self.assertNotIn("2090", str([y for y in requests]))
 
 
 class ShortWalkRetryTests(FetcherTestCase):

@@ -3932,3 +3932,10 @@ package。如果没有办法使用 conda，也可以使用 pip 进行安装。"
 
 已把根 `README.md` / `AGENTS.md` 与本仓库 `README.md` / `AGENTS.md` 统一成：推荐的 `scholar` conda 环境
 （每阶段 `pip install -r requirements.txt` 装进去）+ 无 conda 时的 venv + `SCHOLAR_PYTHON` 兜底。
+
+**你的问题**："检查日志，2016 年的 paper 怎么会有 1907、1908 年的引用。后续那些 191x、192x 的年份获取都不应发生。"
+
+已修：①Chicago 串 `(2022): 1897-1907` 的页码曾被当成年份（`year=1907`），`parse_format_parts()` 现在
+优先取括号年份、且裸年份不再认分页区间；②探针失败时不再退回"缓存最早年份"，加了 `plausible_year_floor`
+（`pub_year - 2`，未知 1990）并夹住计划起点；③探针完整时，既不在直方图也没缓存的年份直接跳过，不再发
+`as_ylo=` 请求。

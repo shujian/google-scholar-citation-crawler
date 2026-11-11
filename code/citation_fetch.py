@@ -161,21 +161,48 @@ def _iter_direct_citedby(citedby_url, direct_resume_state=None, num_citations=0,
         in_page_skip=in_page_skip,
     )
 
-def cache_year_floor(cached_year_counts, probed_year_counts):
+#: 年份计划的下界（历史数据的兜底）：Scholar 的直方图本身只报 1990 以后的年份。
+PLAUSIBLE_YEAR_FLOOR = 1990
+
+
+def plausible_year_floor(pub_year, current_year=None):
+    """年份计划的**合理下界**：一篇论文的施引文献不可能比它自己早两年以上。
+
+    *pub_year* 可用时取 ``pub_year - 2``（在线优先/预印本可能早一两年），否则取
+    :data:`PLAUSIBLE_YEAR_FLOOR`；再夹到 ``[PLAUSIBLE_YEAR_FLOOR, current_year]``。
+    """
+    try:
+        year = int(pub_year)
+    except (TypeError, ValueError):
+        year = None
+    floor = PLAUSIBLE_YEAR_FLOOR
+    if year is not None and year - 2 > floor:
+        floor = year - 2
+    if current_year and floor > int(current_year):
+        floor = int(current_year)
+    return floor
+
+
+def cache_year_floor(cached_year_counts, probed_year_counts, plausible_floor=None):
     """缓存里最早、且**探针覆盖到**的年份（用来放宽计划起点）；没有可比依据时 ``None``。
 
     缓存里可能混着脏年份（例如 ``year=1907`` / 2050 / 2090），
     ``min(cache)`` 把年份计划拉成 1907–2026 共 120 年，前面 109 年每年发一次
     ``as_ylo=1908&as_yhi=1908`` —— 结果全是 ``Page items: 0``。直方图里根本没有那些年份
     （probe=0），放宽它们不可能带来新数据，所以"放宽"只认探针覆盖到的年份。
+
+    *plausible_floor*（``plausible_year_floor(pub_year)``）再兜一层：探针**失败**时
+    没有直方图可依赖，此时绝不能退回 ``min(cached)`` —— 脏年份就是这么把计划拉回 1907 的。
     """
-    cached = {y for y, n in (cached_year_counts or {}).items() if isinstance(y, int)}
+    floor = plausible_floor if isinstance(plausible_floor, int) else None
+    cached = {y for y, n in (cached_year_counts or {}).items()
+              if isinstance(y, int) and (floor is None or y >= floor)}
     hist = {y for y, n in (probed_year_counts or {}).items()
             if isinstance(y, int) and n}
     if not cached:
         return None
     if not hist:
-        return min(cached)          # 探针不可用：保持旧行为（缓存最早年份）
+        return min(cached)          # 探针不可用：缓存最早年份（已按合理下界滤过）
     covered = [y for y in cached if min(hist) <= y <= max(hist)]
     return min(covered) if covered else None
 
@@ -796,9 +823,12 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                     getattr(year_ctx, 'probed_year_counts', None) or {})
                 or probed_year_counts)
 
+    #: 论文自身年份决定的合理下界：比它早两年以上的"施引文献"不存在。
+    year_floor = plausible_year_floor(pub_year, current_year)
+
     if year_ctx.completed_year_segments and explicit_refresh_years:
         start_year = min(min(year_ctx.completed_year_segments), min(explicit_refresh_years))
-        floor = cache_year_floor(year_count_map, fresh_probe_counts())
+        floor = cache_year_floor(year_count_map, fresh_probe_counts(), year_floor)
         if floor is not None:
             start_year = min(start_year, floor)
     else:
@@ -819,7 +849,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 if start_year is None:
                     start_year = current_year - 5
         elif year_count_map:
-            cache_min = cache_year_floor(year_count_map, fresh_probe_counts())
+            cache_min = cache_year_floor(year_count_map, fresh_probe_counts(), year_floor)
             if cache_min is not None and cache_min < start_year:
                 run_log.info(f"Using cache min year {cache_min} "
                              f"(probe returned {start_year})",
@@ -833,6 +863,12 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                      f"{' …' if len(stray_years) > 5 else ''}) — left out of the plan: "
                      f"the histogram reports nothing there, so they cannot hold new rows",
                      module="year", indent=2)
+
+    if start_year < year_floor:
+        run_log.warn(f"Year plan started at {start_year}, below the earliest plausible "
+                     f"year for a {pub_year or '?'} paper — clamped to {year_floor}",
+                     module="year", indent=2)
+        start_year = year_floor
 
     total_years = current_year - start_year + 1
     skipped_years = 0
@@ -912,6 +948,10 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
         and cached_year_counts == probed_year_counts
     )
 
+    #: 探针是否**完整**（直方图覆盖了 Scholar 报的总数）。完整时"直方图里没有这一年"
+    #: 就等于"这一年没有施引文献"，可以直接跳过，不必发一次注定 0 行的请求。
+    probe_is_complete = bool(getattr(year_ctx, 'probed_year_count_complete', False))
+
     try:
         for year in year_range:
             # Rule: skip only if already completed in this run, OR
@@ -983,6 +1023,17 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 run_log.info(f"Year {year}: fetching (seen={prev_seen}, no histogram "
                              f"probe — an absent year is not evidence of completeness)",
                              module="year", indent=2)
+            elif not prev_seen and probe_is_complete:
+                # 直方图覆盖了全部施引文献，而这一年既没有缓存、也不在直方图里 → 确实没有。
+                # （1908-1916 这种"脏年份把计划拉长了"的空跑就是靠这条止住的。）
+                skipped_years += 1
+                year_fetch_diagnostics[year] = fetcher._build_year_fetch_diagnostics(
+                    year, 0, cached_year_counts.get(year, 0), 0, 'not_in_histogram_skip')
+                year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
+                run_log.info(f"Year {year}: skip (not in histogram, nothing cached)",
+                             module="year", indent=2)
+                save_progress(fetch_finished=False)
+                continue
 
             year_ctx.current_paper_page_count = 0  # reset per year in year-based mode
             prev_short_attempts = 0
