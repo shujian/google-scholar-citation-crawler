@@ -490,6 +490,8 @@ Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetc
   空跑一次）。所以还有一道**合理下界** `plausible_year_floor(pub_year)` = `pub_year - 2`
   （未知时 1990，且夹到 `≤ current_year`），低于它的年份既不进计划、也不作为放宽依据；
   `cache_year_floor()` 先按下界过滤缓存，再谈覆盖。计划起点低于下界时会 WARN 并夹回去。
+  下界必须用探针**刚写回**的计数算（`fresh_probe_counts()`）：`fetch_by_year()` 开头抓到的局部变量
+  是探针前的快照，用它等于悄悄退回旧行为。回归覆盖：`PlanUsesTheFreshProbeCountsTests`。
 - **探针完整时，缺失的年份不发请求**：`probed_year_count_complete` 为真（直方图覆盖了 Scholar
   报的总数）说明"这一年没有施引文献"，所以**既不在直方图、也没有缓存**的年份直接记
   `not_in_histogram_skip` 跳过，不再空跑 `as_ylo=`（1908–1916 那类）。探针不完整/不可用时保持
@@ -498,10 +500,6 @@ Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetc
   `parse_format_parts()` 现在优先取括号里的年份（任意位置），裸年份只在"不是分页区间尾巴"时才算
   （`1897-1907` 两侧的数字都不当）。历史事故：这类字符串曾被解析成 `year=1907`，缓存里多出一个
   1907 年，计划随之被拉到 1907 起。
-  The floor must be computed from the counts the probe has **just** written into `year_ctx`
-  (`fresh_probe_counts()`): the local variable captured at the top of `fetch_by_year()` is the
-  pre-probe snapshot and would silently restore the old behaviour. Regression coverage:
-  `PlanUsesTheFreshProbeCountsTests`.
 - Oldest→newest year order
 - Year range is determined by `probe_citation_start_year()` via the Scholar histogram DOM
 - **Every citation-list page records its response shape** at DEBUG:
