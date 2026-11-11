@@ -3301,3 +3301,19 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   WARN 并夹回；探针完整时，既不在直方图也没有缓存的年份记 `not_in_histogram_skip` 直接跳过。
 - **测试**：`test_cite_format_parts` 新增 2 例（分页区间不是年份 / 只有区间时不给年份）；
   `test_year_fetch_main` 新增"探针失败也不计划 1907"，并更新"直方图完整时缺失年份跳过"。
+
+### 2026-11-11：手工修正 paper 2 里三条被页码范围污染年份的引用
+
+- **数据**：`author_HF3-E9kAAAAJ_paper_citations.json` 的 paper 2（WMT17 findings，2017 年）有三条引用的
+  `year` 来自 Chicago 串的**页码范围**：`#72` `(2022): 1897-1907` → 1907（应为 2022）、
+  `#132` `(2020): 2028-2050` → 2050（应为 2020）、`#854` `(2021): 2090` → 2090（应为 2021）；
+  `venue` 也随之被截成 `… 1897-` 这种半截串。
+- **改动**：用修好的 `parse_format_parts()` 从各自的 Chicago 串重算 `year` / `venue`（三条都得到完整
+  venue），重算派生的 `venue_key` / `venue_key_source`，同步 `cite.venue_text`；`citations_meta.json`
+  的三条；`cite_format_cache.json` 的三个缓存条目（键 `GlnuA32rB9IJ` / `AaE3j8TpQEkJ` / `iaf9vkIRRskJ`）；
+  `_fetch_state.year_records` 把 1907 / 2050 / 2090 三条记录并回 2022 / 2020 / 2021（各 +1
+  `cached_total` / `seen_total`），并按新 JSON 重写 `author_…_paper_citations.xlsx`。
+- **核对**：年份记录与实际行数逐年相等；产物里再没有 < 1990 的年份（2027 那三条是 Scholar 真实的
+  提前出版年份，未动）；xlsx 三张表行数与备份一致。
+- **备份**：`output/backup_year_fix_manual/`（原 JSON / meta / 缓存 / xlsx + `manifest.json`）。
+  `author_…_paper_citations.partial.json`（10-21 的遗留文件，没有代码读它）未改。

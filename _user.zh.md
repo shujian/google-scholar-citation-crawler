@@ -3939,3 +3939,11 @@ package。如果没有办法使用 conda，也可以使用 pip 进行安装。"
 优先取括号年份、且裸年份不再认分页区间；②探针失败时不再退回"缓存最早年份"，加了 `plausible_year_floor`
 （`pub_year - 2`，未知 1990）并夹住计划起点；③探针完整时，既不在直方图也没缓存的年份直接跳过，不再发
 `as_ylo=` 请求。
+
+**你的要求**："手动修改生成结果中的这个错误吧。"
+
+已手工修正 paper 2 的三条引用（年份/venue 都被 Chicago 串里的页码范围污染）：
+`#72` 1907→2022、`#132` 2050→2020、`#854` 2090→2021，venue 换成完整字符串；
+同时改 `citations_meta.json`、`cite_format_cache.json`、`_fetch_state.year_records`（1907/2050/2090
+三条搬回 2022/2020/2021），并按新 JSON 重写 xlsx。改动前的原件在
+`output/backup_year_fix_manual/`（含 manifest）。

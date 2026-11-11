@@ -3008,3 +3008,15 @@ Chicago 串 `… (2022): 1897-1907` 的结尾是**页码区间**，旧规则"尾
 于是任何一条脏年份都能把计划拉回去。现在有两个下界：**拓扑上的**（探针覆盖范围）与**语义上的**
 （`pub_year - 2`，施引文献不可能比被引论文早两年以上），任何一个不满足都不进计划；探针完整时干脆
 不发"直方图里没有、缓存里也没有"的年份 —— 那本来就是 0 行。
+
+## 2026-11-11：一次手工数据修正的做法
+
+年份算错会沿着四条链扩散，所以修的时候要一起改：**产物行**（`year`/`venue`/派生的 `venue_key`）、
+**`citations_meta.json`**（同一行，阶段 1 独占写）、**`cite_format_cache.json`**（`venue_text`，
+否则下次重抓又把半截 venue 写回来）、**`_fetch_state.year_records`**（脏年份的桶要搬回真年份，
+`cached_total`/`seen_total` 各 +1，否则完整性判断按错的年份分桶）。最后按新 JSON 重写 xlsx。
+
+两个坑：①`_fetch_state.year_records` 的 `cached_total` 必须等于「该年份在产物里的实际行数」
+（`output_state.resync_year_record_counts()` 就是这么算的），搬桶后要逐条核对；
+②重写 xlsx 时**不能** `import tests.conftest` —— 它会把 `openpyxl` 换成一个什么都没有的桩，
+`save_citations_xlsx()` 于是"成功"地什么也没写（`load_workbook` 直接 AttributeError）。
