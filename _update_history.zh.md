@@ -3335,3 +3335,17 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
 - **日志**：探针失败从 INFO 变 WARN，并带上 `[rows=…, container=…, markers=…]`。
 - **测试**：`test_year_fetch_main` 新增两例（探针失败只补短年份 / 无记录时保守抓）；
   `test_scholar_patch` 新增"会话校验页 = 封锁"。
+
+### 2026-11-12：校验页的提示文案 + 回退被挡那一轮写脏的状态
+
+- **背景**：实测证明 Google 这道门认的是 `__Secure-ENID`（浏览器过完 `/sgsync` 会轮换它），
+  换一枚新 cookie 后同一客户端对任意 `cites=` 都能拿到结果 —— 与 TLS 指纹/浏览器无关。
+  早上 08:50 粘的那份 cURL 是从**作者主页**复制的，主页不走 sgsync，所以没有这枚新 cookie。
+- **文案**：`interactive.py` 的提示改成"验证码就解掉 / `Verifying your request…` 就等它自己跳回结果页"，
+  并明确"从 Network 里挑**当前这条 URL** 的请求复制（作者主页的 cURL 不行）"；
+  `ScholarBlockedRedirect` 的 reason 直接写明 `__Secure-ENID` 过期。
+- **数据回退**：11-12 08:49 那轮跑到 09:56（245/245、0 新增、18 页 / 53 请求），把 33 篇的
+  `_fetch_state` 写成了"已处理"——16 篇每年 `no_probe_data_skip`，另 17 篇把
+  `scholar_changed` / `complete_fetch_attempt` 从"需要重抓"改成了"已处理"。
+  已按 `output/backup_year_fix_manual/`（11-11 10:49）逐篇回退，引用行逐篇一致，9303 条不变；
+  顶层 `fetch_time` 也回到 11-11。原件与清单在 `output/backup_state_revert_20261112-1045/`。

@@ -3959,3 +3959,9 @@ package。如果没有办法使用 conda，也可以使用 pip 进行安装。"
 "Verifying your request… Please wait while we verify your session."、零结果行），旧逻辑把它当
 "列表空了"。已识别为封锁（`is_session_verification()` → `ScholarBlockedRedirect`），并给探针失败
 日志补上页面形状（rows / container / markers）。
+
+**你的回复**："好的，请处理。"（针对"改提示文案 + 回退 12 篇被污染的状态"）
+
+已完成：①校验页/验证码的提示改成两步（验证码就解、`Verifying…` 就等它自己跳），并说明必须复制
+**当前这条 `cites=` 请求**的 cURL（主页的不行）；②`ScholarBlockedRedirect` 的 reason 写明是
+`__Secure-ENID` 过期；③把 11-12 08:49 那轮写脏的 33 篇 `_fetch_state` 按 11-11 10:49 快照回退。

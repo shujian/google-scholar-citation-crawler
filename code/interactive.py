@@ -489,8 +489,11 @@ def try_interactive_captcha(url, *, inject_fn, harvest_fn=None):
     print(f"  Captcha / block detected. Resolve it manually:", flush=True)
     print(f"  1. Open this URL in your browser:", flush=True)
     print(f"       {url}", flush=True)
-    print(f"  2. Solve the captcha, then let the page load fully", flush=True)
-    print(f"  3. F12 → Network → find the Scholar request", flush=True)
+    print(f"  2. Get past the check until you can see the real page:", flush=True)
+    print(f"     · a captcha → solve it;", flush=True)
+    print(f"     · 'Verifying your request…' → wait; it reloads itself into the results.", flush=True)
+    print(f"  3. F12 → Network → pick the request for THIS url (not the author", flush=True)
+    print(f"     profile — a profile cURL does not carry the rotated cookie)", flush=True)
     print(f"     → right-click → Copy as cURL (bash)", flush=True)
     print(
         f"  4. Paste the cURL here "

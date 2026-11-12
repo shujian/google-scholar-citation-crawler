@@ -604,7 +604,10 @@ Dispatch on that type through `to_paper_fetch_state()` instead of scattering
 ### Interactive recovery (`code/interactive.py`)
 
 - `--interactive-captcha`: user pastes a browser "Copy as cURL"; cookies and allowlisted headers are
-  injected into the patched scholarly sessions
+  injected into the patched scholarly sessions.  **粘的必须是"这一条 scholar 请求"的 cURL**：作者主页
+  （`citations?user=…`）的 cURL 里没有 sgsync 轮换后的 `__Secure-ENID`，对 `cites=` 无效。
+  提示文案分两步说清楚了：验证码就解掉，`Verifying your request…` 就等它自己跳回结果页；
+  然后从 Network 里挑**当前这条 URL** 的请求复制。
 - In interactive mode: retries indefinitely
 - In non-interactive mode: waits up to 24h prompting the user to switch proxy and type `ok`
   (that window is scaled by `--accelerate` like every other wait)

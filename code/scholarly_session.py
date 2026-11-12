@@ -925,8 +925,11 @@ def patch_scholarly(ctx: SessionContext) -> None:
                 raise ScholarBlockedRedirect(
                     request_url, 'google.com (session verification)',
                     reason="Google answered with its 'Verifying your request…' "
-                           "session check (no results) — let the session cool "
-                           "down, or paste cookies from a browser that passed it")
+                           "session check: the browser session's trust cookie "
+                           "(the rotating __Secure-ENID) is stale.  Open this "
+                           "cites= URL in the browser, wait for the results page, "
+                           "then paste that request's cURL — a profile-page cURL "
+                           "does not carry the rotated cookie")
             return result
 
         page_visit = PageVisit(ctx)
