@@ -1445,6 +1445,35 @@ class BlockRedirectTests(FetcherTestCase):
             self._request()
         self.assertIn('robot check', str(caught.exception))
 
+    VERIFY_PAGE = (
+        '<html><head><title>Verifying...</title></head><body><div class="g">'
+        '<h1>Verifying...</h1><p>Verifying your request... Please wait while we '
+        'verify your session.</p></div></body></html>')
+
+    def test_the_session_verification_page_is_raised_as_a_block(self):
+        """200 + `<title>Verifying...</title>` + 零结果 也是封锁。
+
+        2026-11-12 实测：`/scholar?cites=…` 返回 82 KB 的
+        "Verifying your request… Please wait while we verify your session."，
+        没有结果行、没有验证码表单、没有 `/sorry/` 跳转。旧逻辑把它当成"列表空了"：
+        探针退回 pub_year，每年再被判"不在直方图里"而跳过 —— 一轮下来 0 个列表页、
+        0 条数据，日志里却一句封锁都没有。
+        """
+        from code.scholarly_session import ScholarBlockedRedirect, is_session_verification
+        self.assertTrue(is_session_verification(self.VERIFY_PAGE))
+        self.assertFalse(is_session_verification(
+            '<html><head><title>Google Scholar</title></head>'
+            '<body><div class="gs_r gs_or"></div></body></html>'))
+
+        self.blocked = False
+        verify = self.VERIFY_PAGE
+        self.nav._get_page = lambda pagerequest, premium=False: verify
+        with patch("sys.stdout", new_callable=StringIO):
+            self.fetcher._patch_scholarly()
+        with self.assertRaises(ScholarBlockedRedirect) as caught:
+            self._request()
+        self.assertIn('Verifying your request', str(caught.exception))
+
     def test_a_page_without_the_captcha_form_is_not_a_block(self):
         from code.scholarly_session import is_js_robot_check
         self.assertFalse(is_js_robot_check('<html><body><h1>Google Scholar</h1></body></html>'))

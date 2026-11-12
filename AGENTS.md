@@ -315,6 +315,10 @@ google-scholar-citation-crawler/
   `page 2 · 7 items`）。这是"现在抓到哪一年、第几页"的唯一来源。判据在
   `citation_page_progress()` / `citation_page_module()`（`code/scholarly_session.py`），页码取
   URL 的 `start=`、年份取 `as_ylo=`。
+- **探针失败要说明"页面上为什么什么都没有"**：`Year range probe: no year data on the page
+  [rows=0, container=False, markers=session_verify]; falling back to pub_year 2017`（WARN）——
+  `rows` / `container` / `markers` 来自 `citation_page_evidence()`，能直接区分"空列表"、
+  "验证码"、"会话校验"与"页面结构变了"。
 - **0 行的页用同一个形状、同一层**：`2025 · page 9 · 0 items (no citation rows)
   [banner='…'; markers=…]`（WARN，`module` 随 `citation_page_module()`，indent=1）；它下面两条
   决定（`Page returned no rows … fetching it once more` / `Empty page again after one retry …`）
@@ -496,6 +500,14 @@ Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetc
   报的总数）说明"这一年没有施引文献"，所以**既不在直方图、也没有缓存**的年份直接记
   `not_in_histogram_skip` 跳过，不再空跑 `as_ylo=`（1908–1916 那类）。探针不完整/不可用时保持
   保守行为（照常抓，缺数据不等于没有）。
+- **"不在直方图里"只有在本次探针真的拿到计数时才算证据**：`histogram_authoritative` 判的是
+  **本次探针**（`fresh_probe_counts()` 非空），不能拿 `probed_hist_total` —— 探针失败时
+  `_build_citation_count_summary()` 会用 `year_fetch_diagnostics`（上一轮的记录）把它顶上
+  （> 0），于是每一年都判成"不在直方图里"而被跳过，一篇论文一个列表页都不抓
+  （2026-11-12 事故：6 篇论文 0 个页面、0 条数据）。
+- **探针失败时退回"上一轮记下的逐年计数"**：没有直方图可比，就用 `year_fetch_diagnostics` 里的
+  `histogram_count` 当参照（日志写 `recorded=`，终止原因 `recorded_year_count_match_skip`），
+  只补"短"的年份；连记录都没有的年份才算未知、照常抓。
 - **"年份"不会从分页区间里长出来**：Chicago 串 `… (2022): 1897-1907` 的尾部是**页码**，不是年份。
   `parse_format_parts()` 现在优先取括号里的年份（任意位置），裸年份只在"不是分页区间尾巴"时才算
   （`1897-1907` 两侧的数字都不当）。历史事故：这类字符串曾被解析成 `year=1907`，缓存里多出一个
@@ -562,6 +574,13 @@ Patches `scholarly` internals rather than treating it as a black box:
   45–90s. `--accelerate` multiplies on top; neither `venue_detail.py` nor `cite_format.py` may define
   a delay of its own (guarded by `tests/test_scholar_patch.py`).
 - Performs soft session refresh every 10–20 pages (preserves cookies, clears the `got_403` flag).
+- **Google's "Verifying your request…" interstitial is a block too**（2026-11-12 实测）：
+  `cites=` 页面返回 200、约 82 KB、`<title>Verifying...</title>`、正文只有
+  "Verifying your request… Please wait while we verify your session."，没有任何结果行、
+  没有验证码表单、也没有 `/sorry/` 跳转。旧逻辑把它当"列表空了"：探针退回 `pub_year`，
+  每年再被判"不在直方图里"跳过 —— 一轮 0 个列表页、0 条数据，日志里一句封锁都没有。
+  `is_session_verification()` 认这个页面（标题或正文），`patched_get_page` 抛
+  `ScholarBlockedRedirect`，交给 `PageVisit` 冷却 / 提示换 cookies。
 - **Google's JavaScript robot check counts as a block, not an empty list**: the page
   answers **200** with no result rows at all — it carries `#gs_captcha_ccl` /
   `#gs_captcha_f` (a reCAPTCHA form) and the text "Please show you're not a robot".

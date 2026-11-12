@@ -3317,3 +3317,21 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   提前出版年份，未动）；xlsx 三张表行数与备份一致。
 - **备份**：`output/backup_year_fix_manual/`（原 JSON / meta / 缓存 / xlsx + `manifest.json`）。
   `author_…_paper_citations.partial.json`（10-21 的遗留文件，没有代码读它）未改。
+
+### 2026-11-12：一轮跑下来 0 个列表页 —— 探针失败被当成"每年都没有"
+
+- **现象**：11-12 的运行只读 histogram、不访问任何 `as_ylo=` 页面；日志里每篇论文都是
+  `Year 20xx: skip (seen=N, not in histogram)`，`0 pages / N requests`。
+- **根因一（逻辑）**：`histogram_authoritative` 取 `probed_hist_total > 0`，而
+  `_build_citation_count_summary()` 在探针失败时会用 `year_fetch_diagnostics`（上一轮记录）顶替
+  `histogram_total`，于是"探针没数据"被判成"直方图很权威"，每一年都被判"不在直方图里"而跳过。
+  现在权威性只看**本次探针**；探针失败时改用上一轮记下的逐年计数做参照（只补短的年份），
+  连记录都没有的年份才照常抓。
+- **根因二（识别）**：探针拿到的其实是 Google 的"会话校验"过渡页 —— 200、约 82 KB、
+  `<title>Verifying...</title>`、"Verifying your request… Please wait while we verify your session."、
+  零结果行、无验证码表单、无 `/sorry/`。旧逻辑当成"列表空了"。新增
+  `is_session_verification()`，`patched_get_page` 抛 `ScholarBlockedRedirect` 交 PageVisit 冷却 /
+  提示换 cookies。
+- **日志**：探针失败从 INFO 变 WARN，并带上 `[rows=…, container=…, markers=…]`。
+- **测试**：`test_year_fetch_main` 新增两例（探针失败只补短年份 / 无记录时保守抓）；
+  `test_scholar_patch` 新增"会话校验页 = 封锁"。

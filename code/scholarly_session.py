@@ -199,6 +199,11 @@ _PAGE_TEXT_MARKERS = (
     # results at all.  It is a block, not "this list ended".
     ('robot_check', ("please show you're not a robot",
                      "can't verify that you're not a robot")),
+    # Google 的"会话校验"过渡页：HTTP 200、<title>Verifying...</title>、正文只有
+    # "Verifying your request… Please wait while we verify your session."，一条结果行都没有。
+    # 它既不是验证码表单也不是"列表空了"——是这次会话正在被校验，继续请求只会一直被挡。
+    ('session_verify', ('verifying your request',
+                        'please wait while we verify your session')),
     ('no_results', ('did not match any', 'no results found')),
 )
 
@@ -227,6 +232,35 @@ def is_js_robot_check(page):
                 or "can't verify that you're not a robot" in text):
             return True
         return 'not a robot' in text and 'javascript' in text
+    except Exception:          # noqa: BLE001
+        return False
+
+
+def is_session_verification(page):
+    """True when *page* is Google's "Verifying your request…" interstitial.
+
+    A 200 response whose whole body is a session check: no result rows, no
+    captcha form, no "no results" banner.  Reading it as an empty citation list
+    would silently end the year (and the paper), so it must be treated as a
+    block.  Never raises.
+    """
+    try:
+        if page is None:
+            return False
+        if isinstance(page, str):
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(page, 'html.parser')
+        else:
+            soup = page
+        title = soup.find('title')
+        if title is not None:
+            title_text = title.get_text(' ', strip=True).lower()
+            # 标题就一个 "Verifying..."（中英文都见过 "Verifying…" / 少一个点的变体）
+            if title_text.rstrip('.…').strip() == 'verifying':
+                return True
+        text = soup.get_text(' ', strip=True).lower()
+        return ('verifying your request' in text
+                or 'please wait while we verify your session' in text)
     except Exception:          # noqa: BLE001
         return False
 
@@ -884,6 +918,15 @@ def patch_scholarly(ctx: SessionContext) -> None:
                     reason="Google answered with its JavaScript robot check "
                            "(reCAPTCHA, no results) — paste cookies from a "
                            "browser that passed it")
+            # "Verifying your request…" 过渡页：同样是 200 + 零结果，同样是封锁信号。
+            # 不这么判的话，探针会退回 pub_year、"某年不在直方图里"会被当成该年没有施引文献，
+            # 一整轮下来一个结果行都拿不到却看不出是封锁（2026-11-12 就是这样）。
+            if is_session_verification(result):
+                raise ScholarBlockedRedirect(
+                    request_url, 'google.com (session verification)',
+                    reason="Google answered with its 'Verifying your request…' "
+                           "session check (no results) — let the session cool "
+                           "down, or paste cookies from a browser that passed it")
             return result
 
         page_visit = PageVisit(ctx)
@@ -1226,6 +1269,12 @@ def probe_citation_start_year(
                 except (TypeError, ValueError):
                     pass
 
+            # 失败分支要能解释"为什么页面上什么年份都没有"：把页面的形状一起打出来
+            # （0 行 / 没有结果容器 / markers 里认出 captcha、consent、session_verify …）。
+            _evidence = citation_page_evidence(soup) or {}
+            suffix = (f" [rows={_evidence.get('rows')}, "
+                      f"container={_evidence.get('results_container')}, "
+                      f"markers={','.join(_evidence.get('markers') or []) or 'none'}]")
             if years:
                 ctx.probed_year_counts = probed_year_counts
                 hist_total = sum(probed_year_counts.values())
@@ -1307,14 +1356,14 @@ def probe_citation_start_year(
                 return earliest
 
             if pub_year_int is not None:
-                run_log.info(f"Year range probe: no year data found on page; "
-                             f"using pub_year {pub_year_int}",
+                run_log.warn(f"Year range probe: no year data on the page{suffix}; "
+                             f"falling back to pub_year {pub_year_int}",
                              module="year", indent=2)
                 run_log.info("Conservative year traversal: using pub_year fallback "
                              "only", module="year", indent=2)
                 return pub_year_int
 
-            run_log.info("Year range probe: no year data found on page",
+            run_log.warn(f"Year range probe: no year data on the page{suffix}",
                          module="year", indent=2)
             return None
 

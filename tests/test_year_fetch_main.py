@@ -236,6 +236,120 @@ class YearFetchMainTests(FetcherTestCase):
         self.assertEqual(requests, [(2024, 0)])
         self.assertEqual([c["title"] for c in citations], ["Cached-2025", "New-2024"])
 
+    def test_a_failed_probe_still_fetches_the_short_year(self):
+        """探针失败时用**上一轮记下的**逐年计数比较，只补短的年份。
+
+        2026-11-12 的事故：探针失败后 `histogram_authoritative` 被
+        `year_fetch_diagnostics`（上一轮的记录）顶成 True，于是每一年都判成
+        "不在直方图里" → 全部跳过，一篇论文一个列表页都没抓（0 pages / N requests）。
+        """
+        def failing_probe(citedby_url, fetch_ctx=None, num_citations=None, pub_year=None):
+            if fetch_ctx is not None:
+                fetch_ctx.probed_year_counts = {}
+                fetch_ctx.probed_year_count_complete = False
+            return 2024
+
+        self.fetcher._probe_citation_start_year = failing_probe
+        pages = {
+            (2025, 0): [
+                {"bib": {"title": "New-2025", "author": ["C"], "venue": "V2025", "pub_year": "2025"}, "pub_url": "u-new"},
+            ],
+        }
+        requests = []
+
+        class FakeIterator:
+            def __init__(self, nav, url):
+                start = 0
+                if "start=" in url:
+                    start = int(url.split("start=")[1].split("&")[0])
+                year = int(url.split("as_ylo=")[1].split("&")[0])
+                self.items = list(pages.get((year, start), []))
+                self.index = 0
+                self._finished_current_page = False
+                requests.append((year, start))
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if self.index >= len(self.items):
+                    self._finished_current_page = True
+                    raise StopIteration
+                item = self.items[self.index]
+                self.index += 1
+                return item
+
+        old_citations = [
+            {"title": "Cached-2024", "authors": "A", "venue": "V2024", "year": "2024",
+             "url": "u-2024", "cites_id": "cid-2024"},
+            {"title": "Cached-2025", "authors": "B", "venue": "V2025", "year": "2025",
+             "url": "u-2025", "cites_id": "cid-2025"},
+        ]
+        diags = {
+            2024: {"histogram_count": 1, "seen_total": 1, "cached_total": 1, "dedup_count": 0},
+            2025: {"histogram_count": 2, "seen_total": 1, "cached_total": 1, "dedup_count": 0},
+        }
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator):
+            citations = self.fetcher._fetch_by_year(
+                citedby_url="/scholar?cites=123",
+                old_citations=old_citations,
+                fresh_citations=[],
+                save_progress=lambda complete, batch=None: None,
+                num_citations=3,
+                pub_year="2024",
+                prev_scholar_count=2,
+                year_fetch_diagnostics=diags,
+            )
+
+        # 2025 记的是 1/2 条 → 要补；2024 记的是 1/1 → 跳过；
+        # 2026 没有任何记录、探针又失败 → 未知，按保守行为照抓。
+        self.assertIn((2025, 0), requests)
+        self.assertNotIn(2024, [y for y, _ in requests],
+                         f"2024 已经齐了，不该再抓；实际：{requests}")
+        titles = [c["title"] for c in citations]
+        self.assertIn("Cached-2024", titles, "没抓的年份必须原样保留缓存行")
+        self.assertIn("New-2025", titles, "补抓到的行要并进结果")
+        # 2025 这一年**整体重抓**了 → 该年的缓存切片被页面内容替换（这是既有语义：
+        # 一个年份一次抓完整段，页面没有的行就意味着 Scholar 已经不再列出它）。
+        self.assertNotIn("Cached-2025", titles)
+
+    def test_a_failed_probe_without_recorded_counts_fetches_conservatively(self):
+        """探针失败、也没有任何逐年记录 → "未知"不等于"没有"，照常抓这一年的。"""
+        def failing_probe(citedby_url, fetch_ctx=None, num_citations=None, pub_year=None):
+            if fetch_ctx is not None:
+                fetch_ctx.probed_year_counts = {}
+                fetch_ctx.probed_year_count_complete = False
+            return 2025
+
+        self.fetcher._probe_citation_start_year = failing_probe
+        requests = []
+
+        class FakeIterator:
+            def __init__(self, nav, url):
+                requests.append(int(url.split("as_ylo=")[1].split("&")[0]))
+                self.index = 0
+                self._finished_current_page = False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise StopIteration
+
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator):
+            self.fetcher._fetch_by_year(
+                citedby_url="/scholar?cites=123",
+                old_citations=[],
+                fresh_citations=[],
+                save_progress=lambda complete, batch=None: None,
+                num_citations=5,
+                pub_year="2025",
+                prev_scholar_count=0,
+                year_fetch_diagnostics=None,
+            )
+        self.assertEqual(requests, [2025, 2026],
+                         f"没有记录可依，2025/2026 都要抓；实际：{requests}")
+
     def test_years_without_any_histogram_are_fetched_when_cache_exists(self):
         """No per-year counts at all → "not in the histogram" proves nothing.
 

@@ -3947,3 +3947,15 @@ package。如果没有办法使用 conda，也可以使用 pip 进行安装。"
 同时改 `citations_meta.json`、`cite_format_cache.json`、`_fetch_state.year_records`（1907/2050/2090
 三条搬回 2022/2020/2021），并按新 JSON 重写 xlsx。改动前的原件在
 `output/backup_year_fix_manual/`（含 manifest）。
+
+**你的问题**："我看最新一次运行只在看 histogram，也没有访问 page，你帮我检查一下是不是有问题。"
+
+确实有问题，两层：
+①`histogram_authoritative` 用 `probed_hist_total` 判断，而探针失败时这个值会被上一轮的
+`year_fetch_diagnostics` 顶上（>0），于是每一年都判成"不在直方图里"→ 全部跳过，一篇论文一个列表页
+都不抓（本次 6 篇论文、0 个页面、0 条数据）。改成只看**本次探针**；探针失败时用上一轮记下的逐年
+计数做参照，只补短的年份。
+②页面其实是 Google 的"会话校验"过渡页（200、82 KB、`<title>Verifying...</title>`、
+"Verifying your request… Please wait while we verify your session."、零结果行），旧逻辑把它当
+"列表空了"。已识别为封锁（`is_session_verification()` → `ScholarBlockedRedirect`），并给探针失败
+日志补上页面形状（rows / container / markers）。

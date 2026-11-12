@@ -3020,3 +3020,15 @@ Chicago 串 `… (2022): 1897-1907` 的结尾是**页码区间**，旧规则"尾
 （`output_state.resync_year_record_counts()` 就是这么算的），搬桶后要逐条核对；
 ②重写 xlsx 时**不能** `import tests.conftest` —— 它会把 `openpyxl` 换成一个什么都没有的桩，
 `save_citations_xlsx()` 于是"成功"地什么也没写（`load_workbook` 直接 AttributeError）。
+
+## 2026-11-12：为什么"只在看 histogram"
+
+探针失败 → `probed_year_counts` 为空 → 每一年 `live_count=None` → 落到
+`prev_seen > 0 and histogram_authoritative` 这个分支 → 跳过。而 `histogram_authoritative` 取的是
+`probed_hist_total`，这个值在探针失败时会被 `year_fetch_diagnostics` 顶上去（`>0`），于是"没有探针"
+被误判成"直方图权威"。教训：**判断"我手上有没有这份数据"要用本次采集的原始结果，不能用汇总字段**
+—— 汇总字段为了日志好看会把旧记录补进来。
+
+页面本身是 Google 的会话校验过渡页（`<title>Verifying...</title>`）。它和验证码页的区别在于
+没有任何 DOM 锚点，只有一句文案，所以必须按文案识别；而且它 200 + 82 KB，任何"看状态码/看大小"
+的判断都会漏掉它。

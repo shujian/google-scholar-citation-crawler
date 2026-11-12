@@ -895,7 +895,13 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
     cached_unyeared_citations = count_summary['cached_unyeared_count']
     probed_hist_total = count_summary['histogram_total']
     probed_missing_from_histogram = count_summary['scholar_unyeared_count']
-    histogram_authoritative = probed_hist_total > 0
+    # 「直方图对这篇论文有权威性」= **本次探针**真的拿到了逐年计数。
+    # 不能拿 `probed_hist_total` 判断：探针失败时 `_build_citation_count_summary()` 会用
+    # `year_fetch_diagnostics`（上一轮的记录）把 histogram_total 顶上（> 0），于是
+    # "某年不在直方图里" 被当成"该年没有施引文献" → 每一篇都跳过每一年，
+    # 一次列表页都不抓（2026-11-12 就是这样：6 篇论文 0 个页面）。
+    live_probe_counts = fresh_probe_counts()
+    histogram_authoritative = bool(live_probe_counts)
     run_log.info(f"Probe summary: "
                   f"{fetcher._format_year_count_summary(probed_year_counts)}",
                   module="year", indent=2)
@@ -972,8 +978,16 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                              module="year", indent=2)
                 continue
 
-            live_count = (probed_year_counts or {}).get(year)
+            live_count = live_probe_counts.get(year)
             existing_diag = year_fetch_diagnostics.get(year)
+            live_source = 'probe'
+            if live_count is None and not histogram_authoritative:
+                # 探针失败：手头唯一的逐年依据是上一轮记下的 histogram_count。
+                # 有它就能只补"短"的年份；连它都没有，才把这一年当作未知去抓。
+                recorded = (existing_diag or {}).get('histogram_count')
+                if recorded is not None:
+                    live_count = recorded
+                    live_source = 'recorded'
             prev_seen = (existing_diag or {}).get('seen_total') if existing_diag else None
             if prev_seen is None:
                 prev_seen = cached_year_counts.get(year, 0)
@@ -984,7 +998,11 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                     should_skip = (prev_seen >= live_count)
                 if should_skip:
                     skipped_years += 1
-                    reason = 'seen_total_exact_match' if fetch_mode == 'exact' else 'seen_total_match_skip'
+                    if fetch_mode == 'exact':
+                        reason = 'seen_total_exact_match'
+                    else:
+                        reason = ('seen_total_match_skip' if live_source == 'probe'
+                                  else 'recorded_year_count_match_skip')
                     year_fetch_diagnostics[year] = fetcher._build_year_fetch_diagnostics(
                         year,
                         live_count,
@@ -994,7 +1012,9 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                     )
                     year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
                     verb = '==' if fetch_mode == 'exact' else '>='
-                    run_log.info(f"Year {year}: skip (seen={prev_seen} {verb} probe={live_count})",
+                    # 探针失败时比较的是**上一轮记下的**计数，别把它说成 probe
+                    label = 'probe' if live_source == 'probe' else 'recorded'
+                    run_log.info(f"Year {year}: skip (seen={prev_seen} {verb} {label}={live_count})",
                                  module="year", indent=2)
                     save_progress(fetch_finished=False)
                     continue
