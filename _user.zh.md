@@ -3965,3 +3965,11 @@ package。如果没有办法使用 conda，也可以使用 pip 进行安装。"
 已完成：①校验页/验证码的提示改成两步（验证码就解、`Verifying…` 就等它自己跳），并说明必须复制
 **当前这条 `cites=` 请求**的 cURL（主页的不行）；②`ScholarBlockedRedirect` 的 reason 写明是
 `__Secure-ENID` 过期；③把 11-12 08:49 那轮写脏的 33 篇 `_fetch_state` 按 11-11 10:49 快照回退。
+
+**你的要求**："我还想修改一下行为。当等待用户输入 curl 每超过 12 小时，可以重试一次访问，如果仍然被
+block，可以继续等待 curl，如果已经解除 block 了，就正常继续执行。这主要是为了防止因为用户忘记处理而
+等待太长时间。"
+
+已实现：`code/config.py` 新增 `CURL_RETRY_AFTER_HOURS = 12`；`_read_multiline_input(overall_timeout=…)`
+超时返回 `None`，`_inject_with_cookie_retry(on_wait_timeout=…)` 收到后返回 True，调用方（`PageVisit` /
+探针）当作"已解决"重发这条请求；仍被挡就重新计时。等待时长随 `--accelerate` 缩放。

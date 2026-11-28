@@ -499,6 +499,15 @@ If the pasted request contains no cookies (a common mis-copy, e.g. the wrong res
 the program re-prompts you to paste again instead of giving up. Press Enter to skip pasting and fall
 back to automatic waiting.
 
+**A paste copied from the author profile does not help**: the `cites=` endpoint is gated by Google's
+`/sgsync` check, and only a browser visit to the `cites=` page rotates the cookie it looks for
+(`__Secure-ENID`). Copy the cURL of **that** request.
+
+While it waits for your paste, the program retries the blocked request once every
+`CURL_RETRY_AFTER_HOURS` (12 h, scaled by `--accelerate`): if the block has lifted in the meantime it
+simply carries on, otherwise it keeps waiting. You cannot leave a run hanging all day by forgetting
+about it.
+
 In interactive mode, the program **never exits on failure** — it keeps prompting until you solve the
 captcha or switch proxies. With no terminal to prompt on (cron, `nohup`, redirected stdin) the prompt is
 skipped and the program falls back to automatic waiting.

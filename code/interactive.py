@@ -304,12 +304,14 @@ def try_browser_harvest(url, *, inject_fn):
 # Shared multiline input reader (used by both first-page prompt and captcha)
 # ---------------------------------------------------------------------------
 
-def _read_multiline_input(timeout_after_silence=3.0):
+def _read_multiline_input(timeout_after_silence=3.0, overall_timeout=None):
     """
     Read a multiline paste from stdin using non-canonical TTY mode.
 
-    Returns a list of non-empty lines, or [] if the user pressed Enter
-    immediately (skip) or stdin is not a TTY.
+    Returns a list of non-empty lines, [] if the user pressed Enter
+    immediately (skip) or stdin is not a TTY, and **None when *overall_timeout*
+    expires before the first keystroke** — the caller uses that to retry the
+    request once instead of waiting forever for a paste that may never come.
     """
     import select as _sel
     import os as _os
@@ -341,7 +343,10 @@ def _read_multiline_input(timeout_after_silence=3.0):
             new[6][_termios.VTIME] = 0
             _termios.tcsetattr(fd, _termios.TCSAFLUSH, new)
 
-        _sel.select([sys.stdin], [], [])
+        # 第一次等待可以带**整体超时**：过了这么久还没人粘 cURL 就返回 None，
+        # 让调用方把这条请求重试一次（用户定：防止忘记处理导致白等）。
+        if not _sel.select([sys.stdin], [], [], overall_timeout)[0]:
+            return None
 
         while True:
             ready = _sel.select([sys.stdin], [], [], timeout_after_silence)[0]
@@ -382,7 +387,8 @@ def _read_multiline_input(timeout_after_silence=3.0):
 
 
 def _inject_with_cookie_retry(inject_fn, skip_message, retry_message,
-                              harvest_fn=None, harvest_url=None, reader=None):
+                              harvest_fn=None, harvest_url=None, reader=None,
+                              on_wait_timeout=None):
     """
     Read a pasted cURL and inject its cookies, re-prompting if the paste
     contains no cookies (a common mis-copy).
@@ -390,10 +396,17 @@ def _inject_with_cookie_retry(inject_fn, skip_message, retry_message,
     *inject_fn* returns the number of cookies injected (0 = none found).
     Pressing Enter immediately skips and returns False.  Otherwise loops
     until cookies are found (returns True) or the user skips.
+
+    *on_wait_timeout* 在 `reader()` 返回 None（等待超时）时调用；返回 True 表示
+    "把这条请求重试一次"（本函数直接返回 True），返回别的值就继续等下一次粘贴。
     """
     while True:
         print("  > ", end='', flush=True)
         lines = (reader or _read_multiline_input)()
+        if lines is None:
+            if on_wait_timeout is not None and on_wait_timeout():
+                return True
+            continue
         if not lines:
             print(f"  {skip_message}", flush=True)
             return False
@@ -461,7 +474,8 @@ def prompt_first_curl(*, inject_fn, harvest_fn=None):
 # Interactive captcha prompt
 # ---------------------------------------------------------------------------
 
-def try_interactive_captcha(url, *, inject_fn, harvest_fn=None):
+def try_interactive_captcha(url, *, inject_fn, harvest_fn=None,
+                           retry_after_hours=None):
     """
     Prompt the user to solve a captcha manually and inject the resulting
     cookies via *inject_fn(curl_str) -> int*.
@@ -501,10 +515,28 @@ def try_interactive_captcha(url, *, inject_fn, harvest_fn=None):
         flush=True,
     )
     print(f"     (Press Enter on blank line to skip)", flush=True)
+    if retry_after_hours:
+        print(f"  （若一直没人处理：每 {retry_after_hours:g} 小时会重试这条请求一次，"
+              f"仍被挡就继续等。）", flush=True)
     if _playwright_available():
         print(f"  — or type 'browser' + Enter: I open this URL in a browser window,"
               f" you solve it, and I harvest the cookies automatically.", flush=True)
     print(f"{sep}", flush=True)
+
+    reader = None
+    on_wait_timeout = None
+    if retry_after_hours:
+        seconds = max(1.0, float(retry_after_hours) * 3600.0)
+
+        def reader():                       # noqa: F811 —— 带整体超时的读取
+            return _read_multiline_input(overall_timeout=seconds)
+
+        def on_wait_timeout():
+            ts = datetime.now().strftime('%H:%M:%S')
+            print(f"\n  [{ts}] 等待 {retry_after_hours:g} 小时没收到 cURL —— "
+                  f"把这条请求重试一次。", flush=True)
+            print(f"  （仍被挡就继续等；成功就接着跑。）", flush=True)
+            return True
 
     return _inject_with_cookie_retry(
         inject_fn,
@@ -514,6 +546,8 @@ def try_interactive_captcha(url, *, inject_fn, harvest_fn=None):
         retry_message=("(No cookies found in your paste — you may have copied "
                         "the wrong request.  Re-copy from DevTools and paste "
                         "again, or press Enter to skip.)"),
+        reader=reader,
+        on_wait_timeout=on_wait_timeout,
     )
 
 

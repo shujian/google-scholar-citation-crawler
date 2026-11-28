@@ -3349,3 +3349,17 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   `scholar_changed` / `complete_fetch_attempt` 从"需要重抓"改成了"已处理"。
   已按 `output/backup_year_fix_manual/`（11-11 10:49）逐篇回退，引用行逐篇一致，9303 条不变；
   顶层 `fetch_time` 也回到 11-11。原件与清单在 `output/backup_state_revert_20261112-1045/`。
+
+### 2026-11-28：等 cURL 时每 12 小时自动重试一次该请求
+
+- **需求（用户）**：等待粘贴 cURL 每超过 12 小时就重试一次访问；仍被 block 就继续等，解除了就继续跑。
+  目的是别因为人忘了处理而白等一整天。
+- **实现**：`code/config.py::CURL_RETRY_AFTER_HOURS = 12`；`_read_multiline_input()` 新增
+  `overall_timeout`（超时返回 `None`，与"回车跳过"的 `[]` 区分）；`_inject_with_cookie_retry()` 新增
+  `on_wait_timeout`，返回 True 时把控制权交回调用方去重发；`try_interactive_captcha()` 用 12 小时装好
+  reader/回调，并在提示里说明这一行为；`_try_interactive_captcha()` 按 `ctx.delay_scale` 缩放后传下去。
+- **行为**：`PageVisit` / 探针拿到 True 就重发同一条请求 —— 通了就正常继续；仍被挡就重新弹提示、重新
+  计时。两次重试之间日志各两行，说明"等了 N 小时，正在重试"。
+- **测试**：`test_cookie_acquisition.py` 新增 3 例（超时=重试 / 超时后继续等 / 12 h 参数传到 reader）；
+  顺手补上该文件缺失的 `tests.conftest` 前置导入（否则单跑该文件会因 bibtexparser 2.x 装不上
+  `bibdatabase` 而 import 失败）。

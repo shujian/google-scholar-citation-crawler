@@ -3049,3 +3049,16 @@ Chicago 串 `… (2022): 1897-1907` 的结尾是**页码区间**，旧规则"尾
 
 回退脏状态时要连带看 `scholar_changed` 与 `complete_fetch_attempt`：被挡的那轮既没抓到数据，又把这两个
 "需要重抓"的信号清成了 False —— 只回退 `year_records` 是不够的，整份 `_fetch_state` 都要回到上一份快照。
+
+## 2026-11-28：把"无限等待"变成"每 12 小时试一次"
+
+交互恢复原本是"阻塞读 stdin 直到有人粘贴"，忘了处理就真能挂一天。现在读取带**整体超时**：
+
+- `_read_multiline_input(timeout_after_silence=3.0, overall_timeout=None)`：第一个 `select` 用
+  `overall_timeout`；超时返回 `None`。**`None` 不能和 `[]` 混用** —— 后者是"用户按回车跳过"，
+  前者是"没人来"，前者要触发重试、后者要放弃。
+- `_inject_with_cookie_retry(..., on_wait_timeout=…)`：拿到 `None` 就调回调，回调返回 True 就
+  直接 `return True`。这个返回值在调用方（`PageVisit` / `probe_citation_start_year`）的语义是
+  "已解决，请重发"，所以一行代码就把"重试一次"接上了，不需要在等待循环里自己发请求（也就避免了
+  在恢复路径里递归调用 `patched_get_page`）。
+- 计时按 `ctx.delay_scale` 缩放，和 45–90 s 等待、2 小时长休、24 小时换代理等待保持同一口径。
