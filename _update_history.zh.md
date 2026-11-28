@@ -3363,3 +3363,18 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
 - **测试**：`test_cookie_acquisition.py` 新增 3 例（超时=重试 / 超时后继续等 / 12 h 参数传到 reader）；
   顺手补上该文件缺失的 `tests.conftest` 前置导入（否则单跑该文件会因 bibtexparser 2.x 装不上
   `bibdatabase` 而 import 失败）。
+
+### 2026-11-28：阶段 1 / 阶段 2 的浏览器工具版本统一
+
+- **背景**：阶段 1 的 `browser` 兜底（`try_browser_harvest`）与阶段 2 的下载阶梯都用 playwright /
+  Edge，但阶段 1 之前**没有** playwright，阶段 2 的文档也没写版本，还是 conda-forge 的旧数字
+  （1.64.0 / 0.15.0）。
+- **环境**：`scholar` 环境装上 playwright 1.65.2（+ greenlet 3.5.6）与 curl-cffi 0.17.0；
+  两阶段都走 `executable_path=<系统 Edge>`，**不用** playwright 自带 chromium（缓存里的 1208 与
+  1.65.2 需要的 1255 不匹配，恰好印证这一点）。
+- **文档**：`README.md`（Requirements 段）与 `AGENTS.md`（Dependencies 段）写明"浏览器兜底是可选依赖、
+  版本与阶段 2 一致"；根 `README.md` / `AGENTS.md`、阶段 2 `requirements.txt` / `README.md` /
+  `AGENTS.md` 写同一张版本表。
+- **副作用**：阶段 2 的 4 个走真实 `main()` 的用例原本因 playwright 缺席而跳过"自动拉起 CDP 浏览器"，
+  现在会真的启停用户浏览器（套件从 20 s 变成挂死）。已在阶段 2 加 `tests/_hermetic_browser.py`
+  把 `HAS_PLAYWRIGHT` 钉成 False，套件恢复 20 s。

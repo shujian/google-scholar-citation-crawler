@@ -3062,3 +3062,15 @@ Chicago 串 `… (2022): 1897-1907` 的结尾是**页码区间**，旧规则"尾
   "已解决，请重发"，所以一行代码就把"重试一次"接上了，不需要在等待循环里自己发请求（也就避免了
   在恢复路径里递归调用 `patched_get_page`）。
 - 计时按 `ctx.delay_scale` 缩放，和 45–90 s 等待、2 小时长休、24 小时换代理等待保持同一口径。
+
+## 2026-11-28：一个环境、一套浏览器工具
+
+两个阶段都驱动**系统 Edge**（`playwright.chromium.launch(executable_path=…)` / `connect_over_cdp`），
+所以版本只有一份、必须钉住：playwright 1.65.2、greenlet 3.5.6、curl-cffi 0.17.0、
+websocket-client 1.9.2。`playwright install chromium` **只在找不到系统浏览器时**才需要 ——
+缓存里那份 chromium-1208 对应旧版 playwright，1.65.2 要 1255，正好说明我们没用它。
+
+装 playwright 会顺手揭开一个测试里的隐性依赖：阶段 2 的 `main()` 在 `HAS_PLAYWRIGHT` 为真时会
+**先关掉已有 CDP 实例再拉起一个新的**，于是 4 个走真实 `main()` 的用例开始启停用户浏览器、
+从毫秒级变成分钟级。修法是测试侧把 `HAS_PLAYWRIGHT` 钉成 False（`tests/_hermetic_browser.py`），
+而不是改生产行为：自动拉起是用户要的，测试不该继承它。

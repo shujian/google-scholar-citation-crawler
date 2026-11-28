@@ -93,6 +93,17 @@ conda create -n scholar python=3.11 -y && conda activate scholar
 pip install -r requirements.txt
 ```
 
+**Optional browser fallback** (`browser` keyword at a block prompt — the crawler opens a real
+browser, waits for the check to clear and harvests its cookies). Same toolchain as stage 2, so the
+versions must match:
+
+```bash
+pip install playwright==1.65.2        # drives your system Edge; no bundled chromium needed
+```
+
+It is genuinely optional: without it the prompt only accepts a pasted cURL
+(`playwright.install chromium` is needed only on machines without Edge/Chrome).
+
 **No conda?** A plain venv works just as well — nothing in this repo depends on conda:
 
 ```bash

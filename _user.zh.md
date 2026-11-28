@@ -3973,3 +3973,9 @@ block，可以继续等待 curl，如果已经解除 block 了，就正常继续
 已实现：`code/config.py` 新增 `CURL_RETRY_AFTER_HOURS = 12`；`_read_multiline_input(overall_timeout=…)`
 超时返回 `None`，`_inject_with_cookie_retry(on_wait_timeout=…)` 收到后返回 True，调用方（`PageVisit` /
 探针）当作"已解决"重发这条请求；仍被挡就重新计时。等待时长随 `--accelerate` 缩放。
+
+**你的要求**："我在 paper downloader 项目中也是用了浏览器，请统一一下相应工具的版本。注意要在文档中进行说明。"
+
+已统一到同一个 `scholar` 环境：playwright 1.65.2（greenlet 3.5.6）、curl-cffi 0.17.0、websocket-client
+1.9.2，两阶段都驱动系统 Edge（158.x），不用 playwright 自带 chromium。阶段 1 的 README/AGENTS 与阶段 2
+的 README/requirements 写同一张表；根 README/AGENTS 也记下这条约定。
