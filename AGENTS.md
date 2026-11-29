@@ -146,8 +146,7 @@ google-scholar-citation-crawler/
   `--renumber-papers force`"。锁判据是同主机看 pid 是否还在、跨主机（SSHFS）看文件年龄
   （`STALE_AFTER_HOURS`=24），陈旧锁不挡路。**提示只看"有没有活"**：先按只算不改算出计划，
   计划里真有条目（`moves` / `merges` / `orphans` / `conflicts`）才提示"阶段 2 正在使用、
-  本轮不改名"；计划为空时一个字都不打 —— 没有编号变化就没有可争的目录名。共享件是 `code/shared/stage_lock.py`（**只用标准库**，
-  阶段 2 经 `code/_shared.py` 消费）。
+  本轮不改名"；计划为空时一个字都不打。共享件是 `code/shared/stage_lock.py`（只用标准库）。
 - **日志与运行期中间产物**一律进 `output/`（含 `output/logs/`）。日志文件只保留最近
   `LOG_KEEP_RUNS`（30）次，更早的由 `prune_run_logs()` 在 run 开始时**移动**（绝不删除）到
   `output/logs/old/`；当前 run 的日志永远保留。
@@ -315,12 +314,9 @@ google-scholar-citation-crawler/
   `page 2 · 7 items`）。这是"现在抓到哪一年、第几页"的唯一来源。判据在
   `citation_page_progress()` / `citation_page_module()`（`code/scholarly_session.py`），页码取
   URL 的 `start=`、年份取 `as_ylo=`。
-- **探针失败要说明页面上有什么**：`… no year data on the page [rows=0, container=False,
-  markers=session_verify]`（WARN，`citation_page_evidence()` 提供）。
-- **0 行的页用同一个形状、同一层**：`2025 · page 9 · 0 items (no citation rows)
-  [banner='…'; markers=…]`（WARN，`module` 随 `citation_page_module()`，indent=1）；它下面两条
-  决定（`Page returned no rows … fetching it once more` / `Empty page again after one retry …`）
-  也在 1 层 —— 一条页面的故事说在同一个深度，"这是第几页"永远能一眼对上。
+- **探针失败要说页面上有什么**：`… no year data on the page [rows=0, markers=session_verify]`（WARN）。
+- **0 行的页用同一个形状、同一层**：`2025 · page 9 · 0 items (no citation rows) [banner='…']`（WARN）；
+  它下面两条决定（`Page returned no rows … fetching it once more` / `Empty page again …`）也在 1 层。
 - **第三方 logger 一律压到 WARNING**：`httpx` / `httpcore` / `scholarly` 的逐请求日志绕过
   `run_log`，且从不进日志文件（root handler 写 stderr，run log 是 stdout 的 TeeStream）。
   `setup_logging()` 把它们设为 WARNING（`-v` 给回 DEBUG）。
@@ -462,6 +458,9 @@ Status is derived from **current counts and diagnostics**, not from persisted `c
   unfetched citations would be skipped forever.
 - `--fetch-mode {rough,normal,exact,force}` controls re-fetch aggressiveness
 - `scholar_changed` flag triggers re-fetch when Scholar count changes even for complete papers
+- **完整性用当前 profile 的 `num_citations` 当目标**（`is_complete(current_scholar_total)` /
+  `completeness_diag(scholar_total=…)`），别用快照里上一轮的 `scholar_total` —— 否则 Scholar 涨了也判
+  "完整"，日志还会 `seen 4 ≥ scholar_total 4` 紧跟 `scholar=5`。
 - `is_complete()` and `completeness_diag()` share `_infer_strategy_and_summary()`
   (`code/output_state.py`): when `fetch_strategy` is absent it is inferred from
   `year_fetch_diagnostics` / `year_records`, and a missing diagnostics summary is rebuilt from

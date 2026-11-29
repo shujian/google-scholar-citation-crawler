@@ -243,6 +243,14 @@ class PaperFetchState:
 
     def is_complete(self, current_scholar_total=None, pub_year='N/A',
                     year_based_threshold=50):
+        """Whether the stored data is complete.
+
+        *current_scholar_total*（本轮 profile 里的 `num_citations`）在 **direct 模式**
+        下优先于快照里存下的 `scholar_total`：快照记的是**上一次抓取时** Scholar 报的数，
+        Scholar 后来又涨了而快照没变，拿旧数比就会把"少了 1 条"的论文判成完整
+        （2026-11-29：stored 4/4、本轮 5 → 日志两行自相矛盾，见 completeness_diag）。
+        year 模式仍按逐年判据（`histogram_total` 来自探针，跟这个数不是一回事）。
+        """
         from code.citation_cache import is_data_complete, year_records_data_complete
         strategy, summary = self._infer_strategy_and_summary()
         if strategy is None:
@@ -251,6 +259,14 @@ class PaperFetchState:
             # Year mode is judged per year: the aggregate totals alone hide a
             # year whose own bucket is short when other years over-count.
             return year_records_data_complete(self.year_records, summary)
+        if current_scholar_total is not None:
+            seen = summary.get('seen_total')
+            if seen is None:
+                return False
+            try:
+                return (seen or 0) >= int(current_scholar_total)
+            except (TypeError, ValueError):
+                return is_data_complete(strategy, summary)
         return is_data_complete(strategy, summary)
 
     def _has_year_probe(self):
@@ -387,7 +403,13 @@ class PaperFetchState:
             return False
         return self.current_outcome_signature() == self._stall_signature
 
-    def completeness_diag(self, citations_len=None):
+    def completeness_diag(self, citations_len=None, scholar_total=None):
+        """One-line "why is it complete/incomplete" note for the run log.
+
+        *scholar_total* 是本轮 profile 里的当前值；给了就用它，别拿快照里上一轮的
+        `scholar_total` 打印 —— 否则同一篇论文会出现 "seen 4 ≥ scholar_total 4" 紧跟着
+        "scholar=5"（2026-11-29 实际发生），看起来像计数错乱。
+        """
         strategy, summary = self._infer_strategy_and_summary()
         if strategy is None:
             return '  diagnostics summary absent'
@@ -396,7 +418,7 @@ class PaperFetchState:
             seen = summary.get('seen_total')
             label = 'histogram_total'
         else:
-            target = summary.get('scholar_total')
+            target = scholar_total if scholar_total is not None else summary.get('scholar_total')
             seen = summary.get('seen_total')
             label = 'scholar_total'
         if target is not None and seen is not None:

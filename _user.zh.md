@@ -3979,3 +3979,10 @@ block，可以继续等待 curl，如果已经解除 block 了，就正常继续
 已统一到同一个 `scholar` 环境：playwright 1.65.2（greenlet 3.5.6）、curl-cffi 0.17.0、websocket-client
 1.9.2，两阶段都驱动系统 Edge（158.x），不用 playwright 自带 chromium。阶段 1 的 README/AGENTS 与阶段 2
 的 README/requirements 写同一张表；根 README/AGENTS 也记下这条约定。
+
+**你的问题**："crawler的这里是不是有bug？scholar估计应该是5，但是日志打印的是4。
+`direct: seen_total=4 ≥ scholar_total=4` / `fetch (4 cached, seen=4, scholar=5 unchanged; recheck (direct))`"
+
+是 bug：完整性诊断用的是**上一轮快照里**的 `scholar_total`（4），而 `scholar=5` 是本轮 profile 的
+当前值。现在两处都改用当前值（日志会变成 `seen_total=4 < scholar_total=5`），
+`is_complete(current_scholar_total)` 也真的按当前值判了。

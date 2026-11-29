@@ -3378,3 +3378,18 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
 - **副作用**：阶段 2 的 4 个走真实 `main()` 的用例原本因 playwright 缺席而跳过"自动拉起 CDP 浏览器"，
   现在会真的启停用户浏览器（套件从 20 s 变成挂死）。已在阶段 2 加 `tests/_hermetic_browser.py`
   把 `HAS_PLAYWRIGHT` 钉成 False，套件恢复 20 s。
+
+### 2026-11-29：完整性判据与日志改用本轮 Scholar 计数
+
+- **现象**（用户发现）：同一篇论文相邻两行 `direct: seen_total=4 ≥ scholar_total=4` 与
+  `fetch (4 cached, seen=4, scholar=5 unchanged; recheck (direct))` —— 一个说 4 一个说 5。
+- **根因**：`PaperFetchState.completeness_diag()` 与 `is_complete()` 都读快照里存的
+  `direct_fetch_diagnostics['scholar_total']`（上一轮抓取时 Scholar 报的数），而决定要不要抓的那条
+  路径用的是本轮 profile 的 `num_citations`。`is_complete()` 虽然接受 `current_scholar_total` 参数，
+  但**从未使用它**。
+- **后果**：不只是日志难看 —— 少了 1 条却判"完整"；只因调用方另外设了 `scholar_changed` 才没漏抓，
+  若那面旗没置上（旧快照、手工改过的状态），这篇会被永久跳过。
+- **修复**：`is_complete()` 在 direct 模式下优先用传入的当前值；`completeness_diag(scholar_total=…)`
+  与 `_format_completeness_diag(..., scholar_total=…)` 把本轮 `num_citations` 带进三个调用点。
+  year 模式不变（它看探针的 `histogram_total`）。
+- **回归**：`tests/test_output_state.py` 两条（涨了就不完整；diag 用当前值并显示 `<`），套件 761 全绿。

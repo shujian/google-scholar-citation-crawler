@@ -990,18 +990,22 @@ class PaperCitationFetcher:
         return 'missing'
 
     @staticmethod
-    def _format_completeness_diag(st, cached, paper_state=None):
-        """Return a one-line completeness diagnostic from cached state."""
+    def _format_completeness_diag(st, cached, paper_state=None, scholar_total=None):
+        """Return a one-line completeness diagnostic from cached state.
+
+        *scholar_total* 是本轮 profile 的当前计数；传了就用它比较，不要让日志拿上一轮
+        快照里的数（否则 "seen 4 ≥ scholar_total 4" 会紧跟一行 "scholar=5"）。
+        """
         if st in ('skip_zero', None):
             return ''
         if st == 'missing':
             return '  no cached state → missing'
         pst = to_paper_fetch_state(paper_state)
         if pst:
-            return pst.completeness_diag()
+            return pst.completeness_diag(scholar_total=scholar_total)
         cached_pst = to_paper_fetch_state(cached)
         if cached_pst:
-            return cached_pst.completeness_diag()
+            return cached_pst.completeness_diag(scholar_total=scholar_total)
         return ''
 
     def has_pending_work(self):
@@ -1386,7 +1390,8 @@ class PaperCitationFetcher:
                              module="paper")
                 if self.fetch_mode != 'force':
                     run_log.info(PaperCitationFetcher._format_completeness_diag(
-                        st, cached, paper_state=paper_state), module="paper", indent=1)
+                        st, cached, paper_state=paper_state,
+                        scholar_total=num_citations), module="paper", indent=1)
                 self._store_result(results, idx, pub, cached['citations'])
                 continue
 
@@ -1403,7 +1408,8 @@ class PaperCitationFetcher:
                 run_log.info(f"[{idx}/{len(publications)}] {title[:55]}... -> stalled{stall_note}",
                              module="paper")
                 run_log.info(PaperCitationFetcher._format_completeness_diag(
-                    st, cached, paper_state=paper_state), module="paper", indent=1)
+                    st, cached, paper_state=paper_state,
+                    scholar_total=num_citations), module="paper", indent=1)
                 self._store_result(results, idx, pub, cached['citations'] if cached else [])
                 continue
 
@@ -1468,7 +1474,8 @@ class PaperCitationFetcher:
             action = attempt_state['action']
 
             run_log.info(f"[{idx}/{len(publications)}] {title[:55]}...", module="paper")
-            diag_line = PaperCitationFetcher._format_completeness_diag(st, cached, paper_state=paper_state)
+            diag_line = PaperCitationFetcher._format_completeness_diag(
+                st, cached, paper_state=paper_state, scholar_total=num_citations)
             if diag_line:
                 run_log.info(diag_line.strip(), module="paper", indent=1)
             run_log.info(f"{action}", module="paper", indent=1)

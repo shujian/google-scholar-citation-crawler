@@ -3074,3 +3074,13 @@ websocket-client 1.9.2。`playwright install chromium` **只在找不到系统�
 **先关掉已有 CDP 实例再拉起一个新的**，于是 4 个走真实 `main()` 的用例开始启停用户浏览器、
 从毫秒级变成分钟级。修法是测试侧把 `HAS_PLAYWRIGHT` 钉成 False（`tests/_hermetic_browser.py`），
 而不是改生产行为：自动拉起是用户要的，测试不该继承它。
+
+## 2026-11-29：`scholar_total` 是快照事实，不是当前事实
+
+`_fetch_state` 里存的 `direct_fetch_diagnostics['scholar_total']` 是**上一次抓取时** Scholar 报的数；
+把它当成"当前目标"来判完整性，Scholar 涨了就会判成"完整"。`is_complete(current_scholar_total)`
+原先收了这个参数却没用 —— 典型的"签名说有、实现没有"，调用方以为已经按当前值判了。
+现在 direct 模式以传入值为准（`seen_total >= current`），year 模式仍按逐年 histogram。
+
+日志同理：`completeness_diag` 必须用本轮 `num_citations`，否则同一篇论文的相邻两行会互相打脸
+（`seen 4 ≥ scholar_total 4` 紧跟 `scholar=5`）。三个调用点（complete / stalled / 待抓）都传了。

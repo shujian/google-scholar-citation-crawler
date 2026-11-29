@@ -217,6 +217,32 @@ class PaperFetchStateTests(unittest.TestCase):
         })
         self.assertFalse(fs.is_complete(current_scholar_total=10))
 
+    def test_a_grown_scholar_total_makes_a_snapshot_incomplete(self):
+        """快照记的是上一轮的数；Scholar 涨了就要重新抓。
+
+        2026-11-29 实测：快照里 `scholar_total=4 / seen_total=4`，本轮 profile 已经是 5，
+        日志却先打 `direct: seen_total=4 ≥ scholar_total=4`、紧接着打 `scholar=5` ——
+        两行自相矛盾。判据也要跟着当前值走，否则 PaperFetchState.is_complete() 会说"完整"。
+        """
+        fs = PaperFetchState.from_dict({
+            "title": "T", "fetch_strategy": "direct",
+            "direct_fetch_diagnostics": {"scholar_total": 4, "seen_total": 4},
+        })
+        self.assertTrue(fs.is_complete(), "不给当前值时保持旧行为（只看快照）")
+        self.assertTrue(fs.is_complete(current_scholar_total=4))
+        self.assertFalse(fs.is_complete(current_scholar_total=5),
+                         "Scholar 涨到 5 而只见到 4 条 → 不完整")
+
+    def test_the_diag_uses_the_current_total(self):
+        fs = PaperFetchState.from_dict({
+            "title": "T", "fetch_strategy": "direct",
+            "direct_fetch_diagnostics": {"scholar_total": 4, "seen_total": 4},
+        })
+        self.assertIn("scholar_total=4", fs.completeness_diag())
+        diag = fs.completeness_diag(scholar_total=5)
+        self.assertIn("scholar_total=5", diag)
+        self.assertIn("seen_total=4 <", diag)
+
     def test_is_complete_year_mode(self):
         fs = PaperFetchState.from_dict({
             "title": "T", "fetch_strategy": "year",
