@@ -3986,3 +3986,8 @@ block，可以继续等待 curl，如果已经解除 block 了，就正常继续
 是 bug：完整性诊断用的是**上一轮快照里**的 `scholar_total`（4），而 `scholar=5` 是本轮 profile 的
 当前值。现在两处都改用当前值（日志会变成 `seen_total=4 < scholar_total=5`），
 `is_complete(current_scholar_total)` 也真的按当前值判了。
+
+**你的要求**："12小时尝试好像确实没有效果，把这个去掉吧，或者回退。"
+
+已回退 `f4fc593`（那次加的"等 cURL 每 12 小时重试一次"）。现在等待 crutl 时不再有整体超时，
+只有回车（跳过）或粘贴两种出口。

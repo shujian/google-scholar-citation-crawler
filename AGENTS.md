@@ -497,10 +497,11 @@ Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetc
   报的总数）说明该年没有施引文献，所以**既不在直方图、也没有缓存**的年份直接记
   `not_in_histogram_skip` 跳过，不再空跑 `as_ylo=`；探针不完整/不可用时照常抓（缺数据≠没有）。
 - **"不在直方图里"只有本次探针真拿到计数时才算证据**：`histogram_authoritative` 看
-  `fresh_probe_counts()`（`probed_hist_total` 会被上一轮的 `year_fetch_diagnostics` 顶成 >0，
-  用它等于每年都判"不在直方图里"）；探针失败时改以**上一轮记下的逐年计数**为参照
-  （`recorded_year_count_match_skip`），只补短的年份。
-- **年份不从分页区间里来**：`… (2022): 1897-1907` 取 2022（`parse_format_parts()` 优先括号年份）。
+  `fresh_probe_counts()`；探针失败时以**上一轮记下的逐年计数**为参照（日志 `recorded=`，
+  `recorded_year_count_match_skip`），只补短的年份，无记录的年份照常抓。（2026-11-12 事故：
+  后者被上一轮的 `year_fetch_diagnostics` 顶成 >0，于是每年都判"不在直方图里"，0 页 0 数据。）
+- **"年份"不会从分页区间里长出来**：Chicago 串 `… (2022): 1897-1907` 的尾部是**页码**。
+  `parse_format_parts()` 优先取括号年份（任意位置），裸年份只在不是分页区间尾巴时才算。
 - Oldest→newest year order
 - Year range is determined by `probe_citation_start_year()` via the Scholar histogram DOM
 - **Every citation-list page records its response shape** at DEBUG:
@@ -601,12 +602,11 @@ Dispatch on that type through `to_paper_fetch_state()` instead of scattering
 
 ### Interactive recovery (`code/interactive.py`)
 
-- `--interactive-captcha`: user pastes a browser "Copy as cURL"; cookies + allowlisted headers are
-  injected into the patched sessions.  **只能是"这一条 scholar 请求"的 cURL**：作者主页的 cURL 里没有
-  sgsync 轮换后的 `__Secure-ENID`。提示写明：验证码就解、`Verifying your request…` 等它跳回结果页。
-- **等粘贴时每 `CURL_RETRY_AFTER_HOURS`(12 h，随 `--accelerate` 缩放) 重发这条请求一次**：读取超时
-  返回 `None`（≠回车跳过的 `[]`）→ `_inject_with_cookie_retry` 返回 True → 调用方立刻重试；
-  仍被挡就重新计时。
+- `--interactive-captcha`: user pastes a browser "Copy as cURL"; cookies and allowlisted headers are
+  injected into the patched scholarly sessions.  **粘的必须是"这一条 scholar 请求"的 cURL**：作者主页
+  （`citations?user=…`）的 cURL 里没有 sgsync 轮换后的 `__Secure-ENID`，对 `cites=` 无效。
+  提示文案分两步说清楚了：验证码就解掉，`Verifying your request…` 就等它自己跳回结果页；
+  然后从 Network 里挑**当前这条 URL** 的请求复制。
 - In interactive mode: retries indefinitely
 - In non-interactive mode: waits up to 24h prompting the user to switch proxy and type `ok`
   (that window is scaled by `--accelerate` like every other wait)

@@ -3393,3 +3393,13 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   与 `_format_completeness_diag(..., scholar_total=…)` 把本轮 `num_citations` 带进三个调用点。
   year 模式不变（它看探针的 `histogram_total`）。
 - **回归**：`tests/test_output_state.py` 两条（涨了就不完整；diag 用当前值并显示 `<`），套件 761 全绿。
+
+### 2026-12-06：回退"等 cURL 每 12 小时重试一次"
+
+- **回退对象**：`f4fc593`（`CURL_RETRY_AFTER_HOURS`、`_read_multiline_input(overall_timeout=…)`、
+  `_inject_with_cookie_retry(on_wait_timeout=…)`、`try_interactive_captcha(retry_after_hours=…)`）。
+- **原因**（用户实测）：那 12 小时的重试只是拿**同一份已经失效的 cookie** 把请求再发一次。
+  cookie 的失效是轮换/惩罚窗口造成的，不会因为时间流逝而自己复原成"可用"，所以重试必然还是
+  校验页 —— 白等一天，还多一次被挡的记录。
+- **保留**：`tests/test_cookie_acquisition.py` 里那条 `from tests.conftest import patch`（它只是
+  为了单独跑本文件时先装第三方桩，与这个功能无关；回退时被一起删掉了，已补回）。

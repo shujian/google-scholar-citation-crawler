@@ -111,7 +111,6 @@ from code.output_state import (
     to_paper_fetch_state,
 )
 from code.pub_info import PubInfo
-from code.config import CURL_RETRY_AFTER_HOURS as _CURL_RETRY_AFTER_HOURS
 from code.config import LOG_ARCHIVE_DIRNAME, LOG_KEEP_RUNS
 from code.log_utils import (INFO, get_logger, line_logger, prune_run_logs,
                                run_log, setup_logging)
@@ -1781,19 +1780,11 @@ class PaperCitationFetcher:
         return _int_try_browser_harvest(target, inject_fn=self._inject_cookies_from_curl)
 
     def _try_interactive_captcha(self, url):
-        """Prompt user to solve captcha manually and inject resulting cookies.
-
-        等待期间每 `CURL_RETRY_AFTER_HOURS` 小时自动重试这条请求一次（用户定：
-        防止用户忘记处理而白等一整天）；重试成功就当作"已解决"，调用方接着跑。
-        与其它等待一样按 `--accelerate` 缩放。
-        """
-        ctx = getattr(self, '_session_ctx', None)
-        scale = float(getattr(ctx, 'delay_scale', 1.0) or 1.0)
+        """Prompt user to solve captcha manually and inject resulting cookies."""
         result = _int_try_interactive_captcha(
             url,
             inject_fn=self._inject_cookies_from_curl,
             harvest_fn=self._harvest_cookies_from_browser,
-            retry_after_hours=_CURL_RETRY_AFTER_HOURS * scale,
         )
         if result:
             self._captcha_solved_count += 1

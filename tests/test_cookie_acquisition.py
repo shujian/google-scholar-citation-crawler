@@ -24,7 +24,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tests.conftest import patch  # noqa: E402, F401  (must precede any code.* import)
+from tests.conftest import patch  # noqa: E402,F401  （先装 conftest 的第三方桩：真 scholarly 在
+                                   # bibtexparser 2.x 上 import 失败，单独跑本文件会 ImportError）
 
 from code import interactive as I  # noqa: E402
 
@@ -223,59 +224,6 @@ class TestBrowserKeywordRouting(unittest.TestCase):
             harvest_fn=lambda url: True, harvest_url="u", reader=lambda: [],
         )
         self.assertFalse(ok)
-
-
-class TestWaitTimeoutRetriesTheRequest(unittest.TestCase):
-    """等不到 cURL 时，每 N 小时把这条请求重试一次（用户定，默认 12 小时）。
-
-    目的：用户忘了处理时，不要让整轮运行无限期挂着 —— 到点自动试一次，
-    通了解除、不通就继续等。
-    """
-
-    def test_timeout_returns_retry(self):
-        prints = []
-        ok = I._inject_with_cookie_retry(
-            inject_fn=lambda s: 1,
-            skip_message="skip", retry_message="retry",
-            reader=lambda: None,                       # 等待超时
-            on_wait_timeout=lambda: prints.append('retry') or True,
-        )
-        self.assertTrue(ok, "超时应该当作'重试这次请求'，而不是'跳过'")
-        self.assertEqual(prints, ['retry'])
-
-    def test_timeout_without_retry_keeps_waiting(self):
-        seq = [None, ["curl 'https://x' -H 'cookie: k=v'"]]
-        injected = []
-        ok = I._inject_with_cookie_retry(
-            inject_fn=lambda s: injected.append(s) or 1,
-            skip_message="skip", retry_message="retry",
-            reader=lambda: seq.pop(0) if seq else [],
-            on_wait_timeout=lambda: False,             # 继续等下一次粘贴
-        )
-        self.assertTrue(ok)
-        self.assertEqual(len(injected), 1)
-        self.assertIn("cookie: k=v", injected[0])
-
-    def test_the_interval_is_handed_to_the_reader_and_retry_wins(self):
-        seen_kwargs = []
-        out = io.StringIO()
-
-        def fake_reader(overall_timeout=None, timeout_after_silence=3.0):
-            seen_kwargs.append(overall_timeout)
-            return None                                # 一直没人粘
-
-        with mock.patch.object(I, "_read_multiline_input", fake_reader), \
-             mock.patch.object(sys.stdin, "isatty", return_value=True), \
-             mock.patch.object(I, "_playwright_available", return_value=False), \
-             contextlib.redirect_stdout(out):
-            ok = I.try_interactive_captcha(
-                "https://scholar.google.com/scholar?cites=1",
-                inject_fn=lambda s: 1,
-                retry_after_hours=12,
-            )
-        self.assertTrue(ok)
-        self.assertEqual(seen_kwargs, [12 * 3600.0])
-        self.assertIn("重试一次", out.getvalue())
 
 
 class TestHarvestGating(unittest.TestCase):
