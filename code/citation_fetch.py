@@ -1055,7 +1055,9 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 save_progress(fetch_finished=False)
                 continue
 
-            year_ctx.current_paper_page_count = 0  # reset per year in year-based mode
+            _sctx = getattr(fetcher, '_session_ctx', None)
+            if _sctx is not None:
+                _sctx.current_paper_page_count = 0  # reset per year in year-based mode
             prev_short_attempts = 0
             prev_stalled = False
             prev_stalled_probe = 0
@@ -1269,17 +1271,21 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 year_ctx.completed_year_segments.add(year)
             year_ctx.dedup_count += year_batch.dedup_count
             live_count_for_diag = live_count if live_count is not None else len(year_batch.citations)
+            # seen_total = 这一年的列表里**看过的行数**（含重复行）= 存下来的 + 去重掉的；
+            # 与 histogram（Scholar 按行计数）同口径。只数不同作品会让列表里带一条重复行时
+            # 永远差 1（152/153），每轮都当"短年"重扫（2026-12-18 实测）。
+            year_seen_total = year_bucket_count + int(year_batch.dedup_count or 0)
             _short_this_attempt = (live_count is not None
-                                   and year_bucket_count < live_count)
+                                   and year_seen_total < live_count)
             # 重扫（从第 1 页走完）拿到的条数与上一轮**完全相同** → 这是"网页信息与 probe
             # 不符"，不是没抓全：记下 probe，之后 probe 不涨就不再抓 ✗。
             _stall_now = bool(rescanned_from_zero
                               and _short_this_attempt
                               and year_termination_reason != 'empty_page'
-                              and year_bucket_count == prev_seen_for_stall)
+                              and year_seen_total == prev_seen_for_stall)
             if _stall_now:
                 run_log.warn(f"Year {year}: stalled — two full scans both hold "
-                             f"{year_bucket_count} while Scholar claims {live_count}; "
+                             f"{year_seen_total} while Scholar claims {live_count}; "
                              f"treating the probe as stale", module="year", indent=2)
             year_diag = fetcher._build_year_fetch_diagnostics(
                 year,
@@ -1292,13 +1298,6 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 (live_count if live_count is not None else prev_stalled_probe) if _stall_now else 0,
             )
             if year_diag is not None:
-                # seen_total is the number of DISTINCT rows the year holds.
-                # _build_year_fetch_diagnostics computes cached_total + dedup, but
-                # when the year scan resumes mid-list the batch is seeded from the
-                # cached bucket, so the rows it reports as duplicates are already
-                # inside cached_total.  Adding them again could report a short year
-                # as complete.  The duplicate count stays in the log line below.
-                year_diag['seen_total'] = year_bucket_count
                 year_fetch_diagnostics[year] = year_diag
             year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
             if year_new_count > 0 or fetcher._new_citations_count > 0:
@@ -1315,7 +1314,8 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             # same year in the same breath.
             run_log.info(
                 f"Year {year} status: year_total={len(year_batch.citations)}, "
-                f"year_new={year_new_count}, pages={year_ctx.current_paper_page_count}, "
+                f"year_new={year_new_count}, "
+                f"pages={getattr(getattr(fetcher, '_session_ctx', None), 'current_paper_page_count', 0)}, "
                 f"skipped_years={skipped_years} | "
                 f"histogram={diag.get('histogram_count', diag.get('scholar_total'))}, "
                 f"seen={diag['seen_total']}, cached={diag['cached_total']}, "

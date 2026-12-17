@@ -194,6 +194,10 @@ class BatchFetchSession:
                   old_cache_identity_keys, on_page_complete, on_citation):
         """Single attempt at paginated fetch (called by run() within retry loop)."""
         seen = dict(seen_keys or {})
+        # 续跑（start_index 按页对齐）会把上一段已经收到的行再取一遍：它们就是
+        # `seen_keys` 里的身份。这不是 Scholar 列表里的重复行 —— 既不该计进
+        # dedup_count，也不该让 seen_total 再涨一次（否则 17/20 会被写成 24/20）。
+        seeded = set(seen_keys or {})
 
         for citing in iterator:
             if self._resume_skip > 0:
@@ -215,6 +219,8 @@ class BatchFetchSession:
 
             matched = next((k for k in identity_keys if k in seen), None)
             if matched is not None:
+                if matched in seeded:
+                    continue
                 self._dedup_count += 1
                 if on_citation:
                     on_citation(info, identity_keys, is_new=False, is_dupe=True,

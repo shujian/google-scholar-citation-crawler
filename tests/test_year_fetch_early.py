@@ -263,12 +263,160 @@ class YearFetchEarlyTests(FetcherTestCase):
         self.assertIsNotNone(diag_2025, "Expected live diagnostics for year 2025")
         self.assertEqual(diag_2025.get('dedup_count'), 1,
                          "dedup_count must be 1 at final save_progress")
-        # seen_total counts DISTINCT rows for the year: the bucket holds one row
-        # (the duplicate is not a second citation, and the replaced cached row is
-        # no longer in this year).  cached_total + dedup_count would say 2 and
-        # mark the year complete against histogram=2.
-        self.assertEqual(diag_2025.get('seen_total'), 1,
-                         "seen_total must count distinct rows, not rows + duplicates")
+        # seen_total counts *rows seen* (distinct + duplicate), the same unit
+        # Scholar's histogram uses: two rows came back, one was a duplicate →
+        # cached 1, dedup 1, seen 2 == histogram.  Counting distinct only left
+        # the year "short" forever (2018: 152/153, real log 2026-12-18).
+        self.assertEqual(diag_2025.get('seen_total'), 2,
+                         "seen_total must count rows seen, duplicates included")
+        self.assertEqual(diag_2025.get('cached_total'), 1)
+
+    def test_resuming_a_year_page_does_not_count_re_read_rows_as_duplicates(self):
+        """续跑按页对齐：上一段已抓到的行会被再取一遍。
+
+        它们早就在 cached_total 里（`seen_keys` 里带 `[cached]` 标签），既不是列表里的
+        重复行、也不能让 seen_total 再涨一次 —— 否则 12 条缓存 + 2 条重读会被写成
+        14 条 seen + 2 条 dedup，把「14/16」的短年误判成完整。
+        """
+        cached = [
+            {"title": f"Cached-{i}", "authors": "A", "venue": "V", "year": "2025",
+             "url": f"cu{i}", "cites_id": f"cid-{i}"}
+            for i in range(12)
+        ]
+
+        class FakeIterator:
+            def __init__(self_iter, nav, url):
+                start = 0
+                if "start=" in url:
+                    start = int(url.split("start=")[1].split("&")[0])
+                if start == 10:
+                    # 第 10、11 条就是缓存里最后两条（按页对齐要重取的那一页），
+                    # 后面两条是新的。
+                    self_iter.items = [
+                        {"bib": {"title": "Cached-10", "author": ["A"], "venue": "V",
+                                 "pub_year": "2025"}, "pub_url": "cu10", "cites_id": "cid-10"},
+                        {"bib": {"title": "Cached-11", "author": ["A"], "venue": "V",
+                                 "pub_year": "2025"}, "pub_url": "cu11", "cites_id": "cid-11"},
+                        {"bib": {"title": "New-12", "author": ["B"], "venue": "V",
+                                 "pub_year": "2025"}, "pub_url": "nu12", "cites_id": "cid-12"},
+                        {"bib": {"title": "New-13", "author": ["B"], "venue": "V",
+                                 "pub_year": "2025"}, "pub_url": "nu13", "cites_id": "cid-13"},
+                    ]
+                else:
+                    self_iter.items = []
+                self_iter.index = 0
+                self_iter._finished_current_page = False
+                self_iter._items_in_current_page = 0
+
+            def __iter__(self_iter):
+                return self_iter
+
+            def __next__(self_iter):
+                if self_iter.index >= len(self_iter.items):
+                    self_iter._finished_current_page = False
+                    raise StopIteration
+                item = self_iter.items[self_iter.index]
+                self_iter.index += 1
+                self_iter._items_in_current_page = self_iter.index
+                if self_iter.index == len(self_iter.items):
+                    self_iter._finished_current_page = True
+                return item
+
+        captured = {}
+
+        def capture_save(complete, batch=None):
+            if complete:
+                live = getattr(self.fetcher, '_live_year_fetch_diagnostics', None) or {}
+                captured.update(live)
+
+        self.fetcher._probe_citation_start_year = (
+            lambda citedby_url, fetch_ctx=None, num_citations=None, pub_year=None: 2025
+        )
+        self.fetcher._probed_year_counts = {2025: 14}
+        self.fetcher._probed_year_count_complete = True
+        self.fetcher._cached_year_counts = {2025: 12}
+        self.fetcher._partial_year_start = {2025: 10}
+        self.fetcher._completed_year_segments = set()
+
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator),              patch.object(scholar_citation, "datetime") as fake_datetime:
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2025)
+            self.fetcher._fetch_by_year(
+                citedby_url="/scholar?cites=123",
+                old_citations=cached,
+                fresh_citations=[],
+                save_progress=capture_save,
+                num_citations=14,
+                pub_year="2025",
+                prev_scholar_count=0,
+            )
+
+        diag = captured.get(2025)
+        self.assertIsNotNone(diag)
+        self.assertEqual(diag.get('cached_total'), 14)
+        self.assertEqual(diag.get('dedup_count'), 0,
+                         "重新取到缓存里的行不是重复行，不该计入 dedup")
+        self.assertEqual(diag.get('seen_total'), 14,
+                         "seen_total = 缓存 12 + 新 2，重读的 2 条不能再算一遍")
+
+    def test_year_status_pages_reads_the_session_page_counter(self):
+        """Year 状态行里的 pages= 要读 SessionContext 的计数器。
+
+        它以前读 `year_ctx.current_paper_page_count` —— YearFetchSession 压根没有这个
+        字段，写 0 只是挂了个动态属性，打印永远是 0。真正的计数器在 SessionContext 上，
+        每次 load_url 都会 +1（并在每年开始时清零，所以是"这一年的页数"）。
+        """
+        class FakeIterator:
+            def __init__(self_iter, nav, url):
+                self_iter.items = [
+                    {"bib": {"title": f"Item-{i}", "author": ["A"], "venue": "V",
+                             "pub_year": "2025"}, "pub_url": f"u{i}", "cites_id": f"cid-{i}"}
+                    for i in range(10)
+                ]
+                self_iter.index = 0
+                self_iter._finished_current_page = False
+                self_iter._items_in_current_page = 0
+
+            def __iter__(self_iter):
+                return self_iter
+
+            def __next__(self_iter):
+                if self_iter.index >= len(self_iter.items):
+                    self_iter._finished_current_page = False
+                    raise StopIteration
+                item = self_iter.items[self_iter.index]
+                self_iter.index += 1
+                self_iter._items_in_current_page = self_iter.index
+                if self_iter.index == len(self_iter.items):
+                    self_iter._finished_current_page = True
+                return item
+
+        out = StringIO()
+
+        def save_progress(complete, batch=None):
+            # 一页抓完 = 一次 load_url 的等价物：真实计数器在 patched_load_url 里 +1
+            if batch is not None:
+                self.fetcher._session_ctx.current_paper_page_count += 1
+
+        self.fetcher._probe_citation_start_year = (
+            lambda citedby_url, fetch_ctx=None, num_citations=None, pub_year=None: 2025
+        )
+        self.fetcher._probed_year_counts = {2025: 10}
+        self.fetcher._probed_year_count_complete = True
+        self.fetcher._cached_year_counts = {}
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator),              patch.object(scholar_citation, "datetime") as fake_datetime,              patch("sys.stdout", out):
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2025)
+            self.fetcher._fetch_by_year(
+                citedby_url="/scholar?cites=123",
+                old_citations=[],
+                fresh_citations=[],
+                save_progress=save_progress,
+                num_citations=10,
+                pub_year="2025",
+                prev_scholar_count=0,
+            )
+
+        self.assertIn("pages=1", out.getvalue(),
+                      "Year 状态行的 pages= 应来自 SessionContext 的页面计数")
 
 if __name__ == '__main__':
     unittest.main()

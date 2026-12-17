@@ -3096,3 +3096,19 @@ websocket-client 1.9.2。`playwright install chromium` **只在找不到系统�
 场景是"IP 冷却完成"，而那不需要我们主动重发 —— 下一次正常请求自然就知道了。
 
 保留的出口只有两个：粘贴一条新 cURL，或回车跳过（`[]`，与"超时"是两件事）。
+
+## 2026-12-18：seen_total 的两种口径，别混
+
+同一个 `seen_total` 字段，direct 模式 = `len(citations) + dedup_count`（看过的行），
+year 模式的 `_build_year_fetch_diagnostics` 也是 `cached_total + dedup_count` —— 但
+`citation_fetch.py` 在 year 完成时把 `seen_total` 覆盖成 `year_bucket_count`（不同作品数）。
+这套覆盖是为了修 resume 的重复计数（续跑按页对齐会把上下文已抓的行再取一遍，dedup 里混入了
+它们），但代价是：Scholar 列表只要出现一条重复行（同标题、只差大小写，2018 年实测），
+`seen` 就永远比 `histogram` 少 1，年永远 "short"，每轮重扫，最终 stalled。
+
+正确的拆法在 `_run_once`：`seen_keys` 带进来的是"续跑前已有的行"，再遇到它们只是重读，
+不算 dedup；只有本次新加的行里出现的重复才是列表里的重复行。这样 `seen = 存下来的 + dedup`
+既成立又不重算。
+
+顺带：`pages=` 读 `year_ctx.current_paper_page_count` 是历史迁移留下的空属性（`YearFetchSession`
+没这个字段）—— 真正 `+1` 的是 `SessionContext` 的。已改。

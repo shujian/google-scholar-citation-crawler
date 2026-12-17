@@ -441,11 +441,10 @@ Status is derived from **current counts and diagnostics**, not from persisted `c
   repeat nor wipes one. Cleared when the paper's Scholar count grows (`scholar_changed`); force a
   retry with `--fetch-mode force`.
 - Per-year bookkeeping (`short_attempts` / `stalled` / `stalled_probe`) must survive
-  `PaperFetchState.to_dict()` → `_normalize_year_records()`: that rebuild is the **second writer**
-  of every year record, and dropping these fields there would make the "rescan once, then treat the
-  probe as stale" rule write-only. `cached_total` in a year record is the number of rows **on disk**
-  (`output_state.resync_year_record_counts()`, called from `_build_entry`), while `seen_total` stays
-  the fetch-time fact the completeness rule reads.
+  `PaperFetchState.to_dict()` → `_normalize_year_records()`（每个 year record 的**第二写者**）。
+  `cached_total` 是磁盘上的行数（`resync_year_record_counts()`）；`seen_total` = **看过的行数** =
+  `cached_total + dedup_count`（含列表里的重复行，与 `histogram_count` 同口径 —— 只数不同作品会让
+  带一条重复行的年份永远判短，152/153）。续跑按页对齐重取的缓存行不算 dedup（`seen_keys` 认出它）。
 - A year whose re-scan returns **fewer rows than the cache** keeps the cached rows and only appends
   identities it has not seen — but for a row present on both sides it **merges the fresh row's
   `cite` / `cid` into the cached one** (`_merge_cite_into()`): the Cite dialog is fetched **per

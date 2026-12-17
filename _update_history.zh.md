@@ -3403,3 +3403,30 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   校验页 —— 白等一天，还多一次被挡的记录。
 - **保留**：`tests/test_cookie_acquisition.py` 里那条 `from tests.conftest import patch`（它只是
   为了单独跑本文件时先装第三方桩，与这个功能无关；回退时被一起删掉了，已补回）。
+
+### 2026-12-18：year 模式的 `seen_total` 改回"看过的行数"；`pages=` 改读真正的计数器
+
+- **现象**（用户指出）：2018 年日志 `histogram=153, seen=152, dedup=1`，而 15 页 ×10 + 第 16 页 ×3
+  = 153 行都抓到了。根因是 `citation_fetch.py` 在 year 完成时用
+  `year_diag['seen_total'] = year_bucket_count`（不同作品数）覆盖掉
+  `_build_year_fetch_diagnostics` 算的 `cached_total + dedup_count`（看过的行数）。
+  这个覆盖来自 2026-10-08 那次修 resume 的提交，注释里说"续跑时 dedup 会把 cached 里的行再算一遍"。
+- **改法**：`fetch_session._run_once` 区分"与续跑带进来的缓存身份相同"（`seen_keys`，静默跳过、
+  不计 dedup）和"与本次新抓的行相同"（才是列表里的重复行，计 dedup）；去掉
+  `seen_total = year_bucket_count` 的覆盖，`_short_this_attempt` / `_stall_now` 也统一用
+  `seen_total`（存下来的 + dedup）。direct 模式本来就是 `len + dedup`，现在两边一致。
+- **连带**：`test_save_progress_wrapper_syncs_inner_ctx_dedup_to_fetcher` 以前断言
+  `seen_total == 1`（旧口径），改成 2 / cached 1 / dedup 1；新增续跑重读不计 dedup 的回归用例。
+- **数据**：2018 那条历史记录被 normalize 成了 `seen=152, dedup=0, short_attempts=3`（这正是
+  覆盖的后果）；下次运行会按 `RESCAN_AFTER_SHORT_ATTEMPTS=3` 从第 1 页重扫，新逻辑下会算成 153/153。
+
+### 2026-12-18：Year 状态行的 `pages=` 永远是 0
+
+- `pages={year_ctx.current_paper_page_count}` —— `YearFetchSession` 是 dataclass，**没有**
+  `current_paper_page_count` 这个字段；每年开始时 `year_ctx.current_paper_page_count = 0` 只是挂了
+  一个动态属性，`patched_load_url` 里 `+1` 的是 `SessionContext` 上的同名属性，读的却是另一个对象。
+- 由来：cb8ec73（2026-04-17）把 `pages={fetcher._total_page_count}` 改成 `ctx.current_paper_page_count`
+  时，`fetch_by_year` 的 `ctx` 已经是 `FetchContext`（后来叫 `YearFetchSession`），不是 `SessionContext`。
+  从此这个数一直是 0。
+- **改法**：每年开头清 `fetcher._session_ctx.current_paper_page_count = 0`，状态行读同一个对象。
+  新增回归用例：页完成回调里给该计数器 +1，状态行应为 `pages=1`。
