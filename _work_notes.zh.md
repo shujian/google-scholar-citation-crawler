@@ -3147,3 +3147,9 @@ year 模式的 `_build_year_fetch_diagnostics` 也是 `cached_total + dedup_coun
   字典；`Bucket.diagnostic()` 是写诊断的唯一出口。`_prev_diag` 的读取改为 Bucket 字段。
 - 语义保持：从头扫（start_index=0）拿到的行 ≥ 桶 → `replace`（旧行可被删）；拿到得少 → 并集（"抓少了
   不能删缓存"）；exact/force → `replace`；empty_page → Bucket 原样保留、resume_offset 不动。
+
+## 2026-12-18：exact + partial offset 的坑
+
+`--fetch-mode exact` 的语义是"用这一轮的结果重建这一年"。如果上一轮中断过，`partial_year_start` 还有值，
+续着 offset 抓就只会拿到 suffix，`absorb(replace=True)` 会把缓存前缀删掉；`seen_total` 是位置游标，
+仍然能到 histogram，于是年会被判"完整"（缺了前面 100 条）。修法是 exact 一律从第 1 页开始、忽略 offset。

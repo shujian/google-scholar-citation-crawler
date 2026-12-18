@@ -502,6 +502,138 @@ class YearFetchMainTests(FetcherTestCase):
         self.assertIn("Year 2019: skip (seen=27 >= probe=27)", output)
         self.assertNotIn("Reached target (64 >= 64)", output)
 
+    def test_exact_mode_ignores_a_saved_resume_offset(self):
+        """--fetch-mode exact 是重建整年：上次中断留下的 offset 不能再用来续抓。
+
+        若带 offset 从中间抓，`Bucket.absorb(replace=True)` 只会留下这一轮的 suffix
+        （缓存的前缀被丢掉），而 seen_total 用绝对位置仍能数到 histogram → 这一年会被判
+        "完整"但前半段缺了。exact 必须从第 1 页开始。
+        """
+        self.fetcher._probed_year_counts = {2025: 20}
+        self.fetcher._probed_year_count_complete = True
+        self.fetcher._cached_year_counts = {2025: 10}
+        self.fetcher._partial_year_start = {2025: 10}
+        self.fetcher._probe_citation_start_year = (
+            lambda citedby_url, fetch_ctx=None, num_citations=None, pub_year=None: 2025)
+        self.fetcher.fetch_mode = 'exact'
+
+        def row(i):
+            return {"bib": {"title": f"T-{i}", "author": ["A"], "venue": "V",
+                            "pub_year": "2025"},
+                    "pub_url": f"u{i}", "cites_id": f"cid-{i}"}
+
+        old = [{"title": f"T-{i}", "authors": "A", "venue": "V", "year": "2025",
+                "url": f"u{i}", "cites_id": f"cid-{i}"} for i in range(10)]
+        requests = []
+
+        class FakeIterator:
+            def __init__(self, nav, url):
+                start = 0
+                if "start=" in url:
+                    start = int(url.split("start=")[1].split("&")[0])
+                requests.append(start)
+                self.items = [row(i) for i in range(start, 20)]
+                self.index = 0
+                self._finished_current_page = False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if self.index >= len(self.items):
+                    self._finished_current_page = True
+                    raise StopIteration
+                item = self.items[self.index]
+                self.index += 1
+                if self.index >= len(self.items):
+                    self._finished_current_page = True
+                return item
+
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator), \
+             patch.object(scholar_citation, "datetime") as fake_datetime, \
+             patch("sys.stdout", new_callable=StringIO):
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2025)
+            citations = self.fetcher._fetch_by_year(
+                citedby_url="/scholar?cites=123",
+                old_citations=old,
+                fresh_citations=[],
+                save_progress=lambda complete, batch=None: None,
+                num_citations=20,
+                pub_year="2025",
+                prev_scholar_count=20,
+                allow_incremental_early_stop=False,
+                force_year_rebuild=True,
+                selective_refresh_years={2025},
+            )
+
+        self.assertEqual(requests, [0],
+                         "exact 模式必须从第 1 页开始，不能从 offset 10 续")
+        self.assertEqual(len(citations), 20, "重建后应有全部 20 条，而不是只有 suffix")
+        self.assertEqual(self.fetcher._partial_year_start, {},
+                         "干净的整年重建不该留下 resume offset")
+
+    def test_normal_mode_still_resumes_from_the_saved_offset(self):
+        """同一场景、非 exact：offset 仍然有效，续抓后桶里应该是前缀 + suffix 的并集。"""
+        self.fetcher._probed_year_counts = {2025: 20}
+        self.fetcher._probed_year_count_complete = True
+        self.fetcher._cached_year_counts = {2025: 10}
+        self.fetcher._partial_year_start = {2025: 10}
+        self.fetcher._probe_citation_start_year = (
+            lambda citedby_url, fetch_ctx=None, num_citations=None, pub_year=None: 2025)
+        self.fetcher.fetch_mode = 'normal'
+
+        def row(i):
+            return {"bib": {"title": f"T-{i}", "author": ["A"], "venue": "V",
+                            "pub_year": "2025"},
+                    "pub_url": f"u{i}", "cites_id": f"cid-{i}"}
+
+        old = [{"title": f"T-{i}", "authors": "A", "venue": "V", "year": "2025",
+                "url": f"u{i}", "cites_id": f"cid-{i}"} for i in range(10)]
+        requests = []
+
+        class FakeIterator:
+            def __init__(self, nav, url):
+                start = 0
+                if "start=" in url:
+                    start = int(url.split("start=")[1].split("&")[0])
+                requests.append(start)
+                self.items = [row(i) for i in range(start, 20)]
+                self.index = 0
+                self._finished_current_page = False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if self.index >= len(self.items):
+                    self._finished_current_page = True
+                    raise StopIteration
+                item = self.items[self.index]
+                self.index += 1
+                if self.index >= len(self.items):
+                    self._finished_current_page = True
+                return item
+
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator), \
+             patch.object(scholar_citation, "datetime") as fake_datetime, \
+             patch("sys.stdout", new_callable=StringIO):
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2025)
+            citations = self.fetcher._fetch_by_year(
+                citedby_url="/scholar?cites=123",
+                old_citations=old,
+                fresh_citations=[],
+                save_progress=lambda complete, batch=None: None,
+                num_citations=20,
+                pub_year="2025",
+                prev_scholar_count=20,
+                allow_incremental_early_stop=False,
+                force_year_rebuild=False,
+                selective_refresh_years=None,
+            )
+
+        self.assertEqual(requests, [10], "普通模式应沿用保存的 offset")
+        self.assertEqual(len(citations), 20, "前缀 + suffix 合并后应完整")
+
     def test_main_honors_accelerate_and_wires_verbose_logging(self):
         captured = {}
         fake_args = types.SimpleNamespace(

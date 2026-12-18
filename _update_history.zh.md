@@ -3464,3 +3464,13 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   `year_fetch_diagnostics[year]`（唯一出口是 `bucket.diagnostic()`）；`empty_page` / 截断保留 /
   `force_year_rebuild` 统一走 `Bucket.absorb(replace=…)`。
 - **测试**：`tests/test_bucket.py`（转换、续跑位置、absorb/replace/空页/同身份合并）；全套 768 OK。
+
+### 2026-12-18：exact 模式忽略上次中断留下的续跑 offset
+
+- **bug**：`--fetch-mode exact`（`force_year_rebuild=True`）重建整年时，`partial_year_start` 仍被读入并
+  作为 `start_index`；这一轮 `Bucket→absorb(replace=True)` 把桶换成"从 offset 之后抓到的 suffix"，
+  前缀被丢掉；而 `seen_total` 用绝对位置仍能数到 histogram → 年被判"完整"但缺前半段。
+- **修**：`fetch_by_year` 里 `force_year_rebuild` 时把 `_bucket.resume_offset` 当 0（并打一行 INFO），
+  `rescanned_from_zero` / `resuming_partial_year` 同源。`--fetch-mode force` 本来就清空状态，不受影响。
+- **测试**：`test_exact_mode_ignores_a_saved_resume_offset`（从 0 抓、20 条齐全、offset 清空）与
+  `test_normal_mode_still_resumes_from_the_saved_offset`（普通模式仍从 10 续），去掉修法时前者会失败。

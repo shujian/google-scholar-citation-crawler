@@ -1100,10 +1100,18 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                              f"— the listing is what it is)", module="year", indent=2)
                 save_progress(fetch_finished=False)
                 continue
+            # `--fetch-mode exact` 是"重建这一年"：不能带着上次中断留下的 offset 从
+            # 中间接着抓 —— 那一轮的桶只有 suffix，`absorb(replace=True)` 会把缓存的前缀
+            # 丢掉，而 seen_total 用的是绝对位置（能数到 histogram）→ 会被判成完整。
+            # 所以 exact 一律从第 1 页开始，旧的 offset 直接忽略。
+            _resume_offset = 0 if force_year_rebuild else _bucket.resume_offset
+            if force_year_rebuild and _bucket.resume_offset:
+                run_log.info(f"Year {year}: exact mode — ignoring saved resume offset "
+                             f"({_bucket.resume_offset}), rebuilding from page 1",
+                             module="year", indent=2)
             start_index = _resume_start_after_short_attempts(
-                _bucket.resume_offset, prev_short_attempts)
-            rescanned_from_zero = (start_index == 0
-                                   and _bucket.resume_offset > 0)
+                _resume_offset, prev_short_attempts)
+            rescanned_from_zero = (start_index == 0 and _resume_offset > 0)
             if rescanned_from_zero:
                 # 偏移续跑快、但"位置"会随列表变动而漏行 ✗。
                 # 连续这么多次都没收全 → 干脆从第 1 页重扫一遍，用身份键去重 ✓。

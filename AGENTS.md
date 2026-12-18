@@ -469,10 +469,11 @@ Status is derived from **current counts and diagnostics**, not from persisted `c
 Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetch mode:
 - Supports resume via `partial_year_start` offsets, which are persisted with the paper's fetch
   state (a `completed_year_segments` set only avoids re-walking a year inside the same run — it is
-  deliberately not carried across runs). An offset is a **position in a mutable list**, so if
-  Scholar inserts rows above it between runs the resume can walk past them and the year stays
-  "N short" forever. A year whose `short_attempts` (how many consecutive attempts came back under
-  Scholar's own count, kept in `year_fetch_diagnostics`) reaches `RESCAN_AFTER_SHORT_ATTEMPTS` is
+  deliberately not carried across runs). An offset is a **position in a mutable list**: inserting
+  rows above it between runs can skip rows and leave the year "N short" forever.
+  `--fetch-mode exact` 重建整年时忽略偏移（否则 replace 丢缓存前缀）。
+  A year whose `short_attempts` (consecutive short attempts, kept in `year_fetch_diagnostics`)
+  reaches `RESCAN_AFTER_SHORT_ATTEMPTS` is
   therefore re-scanned **from page 1** once, relying on identity-key dedup instead of the offset
   (`_resume_start_after_short_attempts()`); a full attempt resets the counter. If that re-scan comes
   back with the **same** count, the listing and Scholar's histogram simply disagree, so the year is
@@ -519,9 +520,8 @@ Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetc
   Direct mode passes no `min_rows` (a short page there is the normal end of the list).
 - **A zero-row page without a "no results" marker is fetched once more**: `patched_load_url` retries
   the same URL when `empty_page_worth_retrying()` is true (results shell present, zero rows, no
-  `no_results` marker); a second page with content is used, and a second zero-row page is taken as
-  the end of the list (with an explicit log line). Only one retry, never a loop. Pages Google
-  explicitly reports as having no results are not retried.
+  `no_results` marker); a second page with content is used, and a second zero-row page ends
+  the list. Only one retry, never a loop; a page Google says has no results is not retried.
 - An interrupted fetch persists the in-run snapshot (citations fetched so far + the live probe) when
   the output is written, so a short year stays visible on the next run instead of the paper looking
   complete.

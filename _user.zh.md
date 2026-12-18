@@ -4008,3 +4008,8 @@ year 的 seen_total 改用位置游标 start_index、normalize 不一致时 WARN
 已加 `Bucket`（`code/fetch_session.py`）：某一年持久化的数据（存下来的行 + 已数到的位置 + 探针声称条数 +
 短年/挂起计数 + 续跑位置），只经 `Bucket.new_session()`（→ 当轮 session）与 `Bucket.absorb()`（← session）
 与 `BatchFetchSession` 互转。`fetch_by_year` 改用 Bucket 持有年份状态；batch 不再被缓存播种。
+
+**你的要求**："行，修正你发现的bug。"
+
+（指 `--fetch-mode exact` + 上次中断留下的 `partial_year_start`：exact 应重建整年，却带着 offset 从中间续抓，
+`absorb(replace=True)` 丢掉缓存前缀而 seen 仍数到 histogram → 误判完整。）已修：exact 忽略 offset、从第 1 页起。
