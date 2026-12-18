@@ -676,6 +676,11 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
 
     fresh_citations[:] = list(direct_batch.citations)
     year_ctx.dedup_count += direct_batch.dedup_count
+    if not direct_batch.counts_consistent():
+        run_log.warn(f"Direct fetch: row accounting mismatch — rows_seen="
+                     f"{direct_batch.rows_seen}, dedup={direct_batch.dedup_count}, "
+                     f"added={direct_batch.added_count}",
+                     module="fetch", indent=2)
     direct_fetch_termination_reason = direct_batch.termination_reason
     if (not direct_batch.citations
             and current_scholar_total() > 0
@@ -1271,10 +1276,11 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 year_ctx.completed_year_segments.add(year)
             year_ctx.dedup_count += year_batch.dedup_count
             live_count_for_diag = live_count if live_count is not None else len(year_batch.citations)
-            # seen_total = 这一年的列表里**看过的行数**（含重复行）= 存下来的 + 去重掉的；
-            # 与 histogram（Scholar 按行计数）同口径。只数不同作品会让列表里带一条重复行时
-            # 永远差 1（152/153），每轮都当"短年"重扫（2026-12-18 实测）。
-            year_seen_total = year_bucket_count + int(year_batch.dedup_count or 0)
+            # seen_total = 这一年的列表里**数到的行数**（含重复行），与 histogram 同口径。
+            # 用位置游标 `start_index`（续跑时从 `partial_year_start` 接着数、跨中断累计），
+            # 不用"桶 + 本轮 dedup"——中断时进行中的年份没有 diag，那一轮的 dedup 没落盘
+            # （2026-12-18 实测：11 行、含 1 重复，断在第一页后 → 续跑报 10/11）。
+            year_seen_total = max(int(year_batch.start_index or 0), year_bucket_count)
             _short_this_attempt = (live_count is not None
                                    and year_seen_total < live_count)
             # 重扫（从第 1 页走完）拿到的条数与上一轮**完全相同** → 这是"网页信息与 probe
@@ -1291,12 +1297,17 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 year,
                 live_count_for_diag,
                 year_bucket_count,
-                year_batch.dedup_count,
+                year_seen_total - year_bucket_count,
                 year_termination_reason,
                 0 if _stall_now else ((prev_short_attempts + 1) if _short_this_attempt else 0),
                 _stall_now,
                 (live_count if live_count is not None else prev_stalled_probe) if _stall_now else 0,
             )
+            if not year_batch.counts_consistent():
+                run_log.warn(f"Year {year}: row accounting mismatch — rows_seen="
+                             f"{year_batch.rows_seen}, dedup={year_batch.dedup_count}, "
+                             f"added={year_batch.added_count}",
+                             module="year", indent=2)
             if year_diag is not None:
                 year_fetch_diagnostics[year] = year_diag
             year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)

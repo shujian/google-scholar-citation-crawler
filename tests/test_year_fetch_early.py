@@ -271,12 +271,13 @@ class YearFetchEarlyTests(FetcherTestCase):
                          "seen_total must count rows seen, duplicates included")
         self.assertEqual(diag_2025.get('cached_total'), 1)
 
-    def test_resuming_a_year_page_does_not_count_re_read_rows_as_duplicates(self):
-        """续跑按页对齐：上一段已抓到的行会被再取一遍。
+    def test_resuming_a_year_page_counts_positions_not_extra_seen(self):
+        """续跑按页对齐，会把上一段已抓到的两行再取一遍（batch 的 dedup 会计 2）。
 
-        它们早就在 cached_total 里（`seen_keys` 里带 `[cached]` 标签），既不是列表里的
-        重复行、也不能让 seen_total 再涨一次 —— 否则 12 条缓存 + 2 条重读会被写成
-        14 条 seen + 2 条 dedup，把「14/16」的短年误判成完整。
+        但年记录的 `seen_total` 用位置游标（partial=10 → 抓完 14 个位置），
+        `cached_total` 是 14 个不同作品，所以 `dedup_count = seen − cached = 0` ——
+        这个 0 表示"没有超出不同作品数的重复行"，不是"本轮没重读"。
+        本轮的 2 条重读是 BatchFetchSession 的 `dedup_count`，只进日志/自检。
         """
         cached = [
             {"title": f"Cached-{i}", "authors": "A", "venue": "V", "year": "2025",

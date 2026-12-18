@@ -3430,3 +3430,18 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   从此这个数一直是 0。
 - **改法**：每年开头清 `fetcher._session_ctx.current_paper_page_count = 0`，状态行读同一个对象。
   新增回归用例：页完成回调里给该计数器 +1，状态行应为 `pages=1`。
+
+### 2026-12-18：seen/dedup 分两层——轮内自检 + 年记录用位置游标
+
+- **轮内（`BatchFetchSession`）**：新增 `_rows_seen`（解析成功、进入去重判断的行）与 `_added_count`
+  （真正追加进 list 的行）；`counts_consistent()` 断言 `rows_seen == dedup_count + added_count`；
+  `dedup_count` 恢复为**本轮实际重复**（包括续跑按页对齐重读到的缓存行——它们确实"本轮又拿到一次"）。
+  year / direct 抓完各打一条 WARN（若不自洽）。
+- **年记录（持久化）**：`seen_total = max(BatchFetchSession.start_index, 桶长度)` —— 位置游标跨中断
+  累计、含重复行；`dedup_count = seen_total − cached_total`（派生的"累计多出来的行"）。
+  修掉中断场景：11 行（1 重复）断在第 1 页后，续跑原来报 seen=10/11（那一轮的 dedup 没落盘），
+  现在 seen=11/11 且 is_complete。
+- **`normalize_year_fetch_diagnostics`**：仍以 seen 为准，但 seen/cached/dedup 对不上时打 WARN
+  "inconsistent diagnostics" 再修回（旧快照才可能触发；现有 400 条 year record 全部一致）。
+- **测试**：新增 11 行中断续跑回归、BatchFetchSession 计数恒等式用例；改了旧
+  `test_resuming_a_year_page_…` 的说明（年记录 dedup=0 是 seen−cached，不代表本轮没重读）。

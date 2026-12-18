@@ -3112,3 +3112,20 @@ year 模式的 `_build_year_fetch_diagnostics` 也是 `cached_total + dedup_coun
 
 顺带：`pages=` 读 `year_ctx.current_paper_page_count` 是历史迁移留下的空属性（`YearFetchSession`
 没这个字段）—— 真正 `+1` 的是 `SessionContext` 的。已改。
+
+## 2026-12-18：两个层级的计数别混
+
+- **轮内**（BatchFetchSession，只活一次 run）：`rows_seen`（本轮从页面拿到并进入判断的行）、
+  `dedup_count`（其中的重复，含续跑按页对齐重读的缓存行）、`added_count`（真正进 list 的）。
+  恒等式 `rows_seen = dedup + added`，用 `counts_consistent()` 自检。`fetcher._extract_citation_info`
+  抛异常的条目会把 `_start_index` 退回、`rows_seen` 不递增，重试时再算一次。
+- **年记录**（跨中断、跨运行）：`cached_total` = 去重后的桶大小；`seen_total` = 位置游标
+  （`BatchFetchSession.start_index`），它天然含重复行、且续跑从 `partial_year_start` 接着走；
+  `dedup_count = seen_total − cached_total`。完整性用 `seen_total >= histogram_count`。
+- **为什么不用"桶 + 本轮 dedup"**：中断时进行中的年份还没有 diag（只在完成时写），那一轮的 dedup
+  根本不在盘上；续跑只剩 citations + partial_year_start。用游标就不需要那条 dedup 也能算对。
+- **normalize**：只做 canonical 修复（seen 为准），不一致时 WARN —— 之前它无声地把
+  `cached_total + dedup = seen` 的旧 bug 洗成"看起来一致"。
+- 遗留讨论：`BatchFetchSession._citations` 在 year 续跑时用 `old_year_buckets[year]` 播种，
+  所以它是"历史 + 本轮"的混合列表；`added_count` 才是"本轮新增"。后续考虑是否把桶从 batch 里
+  拿出来（见与用户的讨论）。

@@ -1333,6 +1333,146 @@ class YearFetchMainTests(FetcherTestCase):
         self.assertFalse(state.is_complete(current_scholar_total=5, pub_year="2024"))
 
 
+    def test_an_interrupted_year_keeps_its_seen_rows_when_it_resumes(self):
+        """中断后续跑，这一年的 seen_total 必须还是"列表里数到的行数"。
+
+        构造：histogram=11；第 1 页 10 条里有一条重复（9 个不同作品）；第 2 页 1 条新作品。
+        第一轮抓到第 1 页末（10 个位置）就被中断；第二轮从 partial_year_start=10 续跑。
+        旧算法 `seen = 桶 + 本轮 dedup`：中断时进行中的年份没有 diag，那一轮的 dedup 没落盘，
+        续跑只拿到 citations=9 + partial=10 → seen 报 10/11、underfetched、永远当短年。
+        现在 seen 用位置游标：从 10 数到 11。
+        """
+        from code.output_state import PaperFetchState
+
+        def row(i):
+            return {"bib": {"title": f"T{i}", "author": ["A"], "venue": "V", "pub_year": "2025"},
+                    "pub_url": f"u{i}", "cites_id": f"cid-{i}"}
+
+        page0 = [row(i) for i in range(9)] + [row(0)]   # 10 行，9 个不同作品
+        page10 = [row(10)]
+
+        class FakeIterator:
+            def __init__(self_iter, nav, url):
+                start = 0
+                if "start=" in url:
+                    start = int(url.split("start=")[1].split("&")[0])
+                self_iter.items = list(page0 if start == 0 else page10)
+                self_iter.index = 0
+                self_iter._finished_current_page = False
+                self_iter._items_in_current_page = 0
+
+            def __iter__(self_iter):
+                return self_iter
+
+            def __next__(self_iter):
+                if self_iter.index >= len(self_iter.items):
+                    self_iter._finished_current_page = False
+                    raise StopIteration()
+                item = self_iter.items[self_iter.index]
+                self_iter.index += 1
+                self_iter._items_in_current_page = self_iter.index
+                self_iter._finished_current_page = self_iter.index == len(self_iter.items)
+                return item
+
+        class InterruptAfterPageOne(FakeIterator):
+            def __next__(self_iter):
+                if self_iter.index >= 10:
+                    raise KeyboardInterrupt()
+                return FakeIterator.__next__(self_iter)
+
+        def fake_probe(citedby_url, fetch_ctx=None, num_citations=None, pub_year=None):
+            counts = {2025: 11}
+            self.fetcher._probed_year_counts = counts
+            if fetch_ctx is not None:
+                fetch_ctx.probed_year_counts = counts
+                fetch_ctx.probed_year_count_complete = True
+            return 2025
+
+        policy = {"strategy": "year", "pub_year": 2025,
+                  "reason": "at_or_above_year_threshold"}
+        self.fetcher._probe_citation_start_year = fake_probe
+
+        with patch.object(scholar_citation, "_SearchScholarIterator", InterruptAfterPageOne), \
+             patch.object(scholar_citation, "datetime") as fake_datetime, \
+             patch("sys.stdout", new_callable=StringIO):
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2025)
+            with self.assertRaises(KeyboardInterrupt):
+                self.fetcher._fetch_citations_with_progress(
+                    citedby_url="/scholar?cites=123", cache_path=None, title="Paper",
+                    num_citations=11, pub_url="https://example.com/paper", pub_year="2025",
+                    resume_from=[], completed_years_in_current_run=[], prev_scholar_count=0,
+                    fetch_policy=policy)
+
+        saved = self.fetcher._mid_paper_state["Paper"]
+        self.assertEqual(saved.get("partial_year_start"), {"2025": 10})
+        self.assertEqual(len(saved.get("citations", [])), 9)
+
+        with patch.object(scholar_citation, "_SearchScholarIterator", FakeIterator), \
+             patch.object(scholar_citation, "datetime") as fake_datetime, \
+             patch("sys.stdout", new_callable=StringIO) as out:
+            fake_datetime.now.return_value = types.SimpleNamespace(year=2025)
+            self.fetcher._fetch_citations_with_progress(
+                citedby_url="/scholar?cites=123", cache_path=None, title="Paper",
+                num_citations=11, pub_url="https://example.com/paper", pub_year="2025",
+                resume_from=saved.get("citations", []),
+                completed_years_in_current_run=[],
+                prev_scholar_count=0,
+                partial_year_start=saved.get("partial_year_start"),
+                saved_dedup_count=saved.get("dedup_count", 0),
+                rehydrated_year_fetch_diagnostics=saved.get("year_fetch_diagnostics"),
+                fetch_policy=policy)
+            text = out.getvalue()
+
+        self.assertNotIn("underfetched=True", text)
+        self.assertIn("seen=11", text)
+        end = self.fetcher._mid_paper_state["Paper"]
+        records = {r["year"]: r for r in PaperFetchState.from_dict(end).year_records}
+        self.assertEqual(records[2025]["seen_total"], 11)
+        self.assertEqual(records[2025]["cached_total"], 10)
+        self.assertEqual(records[2025]["dedup_count"], 1)
+        self.assertTrue(PaperFetchState.from_dict(end).is_complete(
+            current_scholar_total=11, pub_year="2025"))
+
+    def test_batch_row_counters_add_up(self):
+        """本轮计数自检：拿到的行 = 去重的 + 新增的（每一行只算一次）。"""
+        from code.fetch_session import BatchFetchSession
+
+        class FakeIterator:
+            def __init__(self):
+                self.items = [
+                    {"bib": {"title": "A", "author": ["A"], "venue": "V", "pub_year": "2025"},
+                     "pub_url": "u1", "cites_id": "cid-1"},
+                    {"bib": {"title": "B", "author": ["B"], "venue": "V", "pub_year": "2025"},
+                     "pub_url": "u2", "cites_id": "cid-2"},
+                    {"bib": {"title": "A", "author": ["A"], "venue": "V", "pub_year": "2025"},
+                     "pub_url": "u1", "cites_id": "cid-1"},   # duplicate of the first row
+                ]
+                self.index = 0
+                self._finished_current_page = False
+                self._items_in_current_page = 0
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if self.index >= len(self.items):
+                    self._finished_current_page = False
+                    raise StopIteration()
+                item = self.items[self.index]
+                self.index += 1
+                self._items_in_current_page = self.index
+                self._finished_current_page = self.index == len(self.items)
+                return item
+
+        batch = BatchFetchSession(_url="/scholar?cites=1")
+        batch.run(self.fetcher, fallback_year=2025, iterator=FakeIterator(), max_retries=0)
+        self.assertEqual(batch.rows_seen, 3)
+        self.assertEqual(batch.dedup_count, 1)
+        self.assertEqual(batch.added_count, 2)
+        self.assertEqual(batch.added_count, len(batch.citations))
+        self.assertTrue(batch.counts_consistent())
+
+
 class PlanUsesTheFreshProbeCountsTests(FetcherTestCase):
     """计划必须用**探针刚写回**的计数，而不是函数开头抓到的旧快照。
 

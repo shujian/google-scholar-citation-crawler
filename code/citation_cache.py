@@ -6,6 +6,8 @@ by both PaperCitationFetcher and citation/strategy.py, so they live at this
 lower layer to avoid circular imports.
 """
 
+from code.log_utils import run_log
+
 
 # ---------------------------------------------------------------------------
 # Year-count map helpers
@@ -143,8 +145,17 @@ def normalize_year_fetch_diagnostics(year_fetch_diagnostics):
         except (TypeError, ValueError):
             raw_seen_total = None
         if raw_seen_total is not None and raw_seen_total >= diagnostic['cached_total']:
+            # seen_total 是权威（列表里数到的行数），dedup_count 只能等于它减去缓存。
+            # 新写出的记录本来就满足；旧快照（seen 曾被写成不同作品数）不满足时修回来并告警。
+            expected_dedup = raw_seen_total - diagnostic['cached_total']
+            if diagnostic['dedup_count'] != expected_dedup:
+                run_log.warn(f"Year {diagnostic['year']}: inconsistent diagnostics "
+                             f"(seen_total={raw_seen_total}, cached_total="
+                             f"{diagnostic['cached_total']}, dedup_count="
+                             f"{diagnostic['dedup_count']}) — dedup reset to "
+                             f"{expected_dedup}", module="output", indent=1)
             diagnostic['seen_total'] = raw_seen_total
-            diagnostic['dedup_count'] = raw_seen_total - diagnostic['cached_total']
+            diagnostic['dedup_count'] = expected_dedup
         normalized[diagnostic['year']] = diagnostic
     return normalized
 

@@ -442,9 +442,9 @@ Status is derived from **current counts and diagnostics**, not from persisted `c
   retry with `--fetch-mode force`.
 - Per-year bookkeeping (`short_attempts` / `stalled` / `stalled_probe`) must survive
   `PaperFetchState.to_dict()` → `_normalize_year_records()`（每个 year record 的**第二写者**）。
-  `cached_total` 是磁盘上的行数（`resync_year_record_counts()`）；`seen_total` = **看过的行数** =
-  `cached_total + dedup_count`（含列表里的重复行，与 `histogram_count` 同口径 —— 只数不同作品会让
-  带一条重复行的年份永远判短，152/153）。续跑按页对齐重取的缓存行不算 dedup（`seen_keys` 认出它）。
+  `cached_total` 是磁盘行数；`seen_total` = **数到的行数** = 位置游标 `BatchFetchSession.start_index`
+  （含重复行、跨中断累计，与 `histogram_count` 同口径）；`dedup_count = seen − cached`（派生，
+  加载时校验，不一致 WARN 修回）；轮内自检：`rows_seen = dedup_count + added_count`。
 - A year whose re-scan returns **fewer rows than the cache** keeps the cached rows and only appends
   identities it has not seen — but for a row present on both sides it **merges the fresh row's
   `cite` / `cid` into the cached one** (`_merge_cite_into()`): the Cite dialog is fetched **per

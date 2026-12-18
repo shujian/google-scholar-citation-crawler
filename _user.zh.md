@@ -3997,3 +3997,8 @@ block，可以继续等待 curl，如果已经解除 block 了，就正常继续
 查下来：direct 模式确实是 seen = 存下来的 + dedup（含重复行）；year 模式被一行覆盖改成"不同作品数"，与
 你的口径相反 —— 已改回"看过的行数"，续跑重取的缓存行不算重复。`pages=` 读的是 `year_ctx` 上一个从未
 存在过的属性（`YearFetchSession` 没有这个字段），所以永远是 0；真正的计数器在 `SessionContext` 上。
+
+**你的要求**："先完成上面的改动，然后我们讨论一下 yearfetch session 和 batch.citation 的问题。"
+
+已按上面列的四项改完：BatchFetchSession 增加 rows_seen / added_count（恒等式 rows_seen = dedup + added）、
+year 的 seen_total 改用位置游标 start_index、normalize 不一致时 WARN 修回、补了两条回归用例。

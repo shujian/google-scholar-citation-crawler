@@ -36,6 +36,11 @@ class BatchFetchSession:
     _new_count: int = 0
     _items_on_page: int = 0
     _start_index: int = 0
+    # 本轮（这一次 run()）从页面拿到、走到去重判断的行数与真正加进列表的行数。
+    # 恒等式：rows_seen == dedup_count + added_count；`added_count` 是"本轮新增"，
+    # 与 seeded 进来的历史缓存无关。
+    _rows_seen: int = 0
+    _added_count: int = 0
     _finished: bool = False
     _termination_reason: str = ""
     # 走完却明显少于应有条数时，本轮**再走一次**；这里记下是否已经重走过，
@@ -76,6 +81,16 @@ class BatchFetchSession:
 
     @property
     def short_walk_retried(self): return self._short_walk_retried
+
+    @property
+    def rows_seen(self): return self._rows_seen
+
+    @property
+    def added_count(self): return self._added_count
+
+    def counts_consistent(self):
+        """本轮计数自检：拿到的每一行，要么被去重、要么进了列表。"""
+        return self._rows_seen == self._dedup_count + self._added_count
 
     # -- pagination helpers --------------------------------------------------
 
@@ -194,10 +209,6 @@ class BatchFetchSession:
                   old_cache_identity_keys, on_page_complete, on_citation):
         """Single attempt at paginated fetch (called by run() within retry loop)."""
         seen = dict(seen_keys or {})
-        # 续跑（start_index 按页对齐）会把上一段已经收到的行再取一遍：它们就是
-        # `seen_keys` 里的身份。这不是 Scholar 列表里的重复行 —— 既不该计进
-        # dedup_count，也不该让 seen_total 再涨一次（否则 17/20 会被写成 24/20）。
-        seeded = set(seen_keys or {})
 
         for citing in iterator:
             if self._resume_skip > 0:
@@ -217,10 +228,11 @@ class BatchFetchSession:
                 self._start_index -= 1
                 raise
 
+            # 这一行真的被拿到了（解析失败的那次会在 retry 里再来一遍，这里不重复计）
+            self._rows_seen += 1
             matched = next((k for k in identity_keys if k in seen), None)
             if matched is not None:
-                if matched in seeded:
-                    continue
+                # 包括"续跑按页对齐又取到一遍缓存里的行"——它也是本轮从页面拿到的重复行
                 self._dedup_count += 1
                 if on_citation:
                     on_citation(info, identity_keys, is_new=False, is_dupe=True,
@@ -231,6 +243,7 @@ class BatchFetchSession:
             for k in identity_keys:
                 seen[k] = label
             self._citations.append(info)
+            self._added_count += 1
 
             is_new = not any(k in (old_cache_identity_keys or set()) for k in identity_keys)
             if is_new:
