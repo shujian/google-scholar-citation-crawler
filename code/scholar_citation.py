@@ -886,7 +886,6 @@ class PaperCitationFetcher:
         # well — otherwise a same-run retry re-fetches years it already finished.
         self._completed_year_segments = set(completed_years_in_current_run or [])
         year_ctx = YearFetchSession(
-            baseline=(ps.fetch if (ps := self._paper_states.get(title)) else None) if hasattr(self, '_paper_states') else None,
             completed_year_segments=set(completed_years_in_current_run or []),
             partial_year_start=dict(partial_year_start or {}),
             dedup_count=int(saved_dedup_count or 0),
@@ -923,7 +922,6 @@ class PaperCitationFetcher:
                        year_fetch_diagnostics=None):
         from code.fetch_session import YearFetchSession
         year_ctx = YearFetchSession(
-            baseline=None,  # inner year_ctx — baseline handled by outer _fetch_citations_with_progress
             completed_year_segments=self._completed_year_segments,
             partial_year_start=self._partial_year_start,
             dedup_count=self._dedup_count,

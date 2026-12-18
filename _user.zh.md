@@ -4013,3 +4013,7 @@ year 的 seen_total 改用位置游标 start_index、normalize 不一致时 WARN
 
 （指 `--fetch-mode exact` + 上次中断留下的 `partial_year_start`：exact 应重建整年，却带着 offset 从中间续抓，
 `absorb(replace=True)` 丢掉缓存前缀而 seen 仍数到 histogram → 误判完整。）已修：exact 忽略 offset、从第 1 页起。
+
+**你的要求**："不用的字段清除掉吧。这个bucket建议改名叫PaperBucket。确认一下他对year和direct两种模式的处理应该是一致的吧？"
+
+已删 `YearFetchSession` 里从未被读取的字段（`baseline` / `pending_years` / `current_batch` / `year_records` / `resume_from` / `fetch_policy` 及其 `completed_years` / `all_citations` / `_replace_year_bucket` / `from_baseline`），`Bucket` 改名 `PaperBucket`。

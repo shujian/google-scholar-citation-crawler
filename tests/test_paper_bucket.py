@@ -1,11 +1,11 @@
-"""Bucket（某一年持久化的数据）与 BatchFetchSession（当轮抓取）之间的转换。"""
+"""PaperBucket（某一年持久化的数据）与 BatchFetchSession（当轮抓取）之间的转换。"""
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.conftest import FetcherTestCase
 import unittest
 
-from code.fetch_session import BatchFetchSession, Bucket
+from code.fetch_session import BatchFetchSession, PaperBucket
 
 
 def _row(title, cid, **extra):
@@ -21,7 +21,7 @@ class BucketConversionTests(FetcherTestCase):
         diag = {"year": 2025, "histogram_count": 7, "cached_total": 2, "seen_total": 5,
                 "dedup_count": 3, "termination_reason": "short_page_stop",
                 "short_attempts": 2, "stalled": True, "stalled_probe": 7}
-        bucket = Bucket.from_persisted(2025, rows, diag, resume_offset=10)
+        bucket = PaperBucket.from_persisted(2025, rows, diag, resume_offset=10)
         self.assertEqual(bucket.cached_total, 2)
         self.assertEqual(bucket.seen_total, 5)
         self.assertEqual(bucket.dedup_count, 3, "dedup_count 是派生量：seen - cached")
@@ -37,12 +37,12 @@ class BucketConversionTests(FetcherTestCase):
         self.assertEqual(out["short_attempts"], 2)
         self.assertEqual(out["termination_reason"], "short_page_stop")
         # 派生量永不为负
-        empty = Bucket.from_persisted(2025, [], {"seen_total": 0})
+        empty = PaperBucket.from_persisted(2025, [], {"seen_total": 0})
         self.assertEqual(empty.dedup_count, 0)
 
     def test_new_session_carries_position_and_known_keys_but_not_the_rows(self):
         rows = [_row("A", "cid-a"), _row("B", "cid-b")]
-        resumed = Bucket.from_persisted(2025, rows, {}, resume_offset=10)
+        resumed = PaperBucket.from_persisted(2025, rows, {}, resume_offset=10)
         session = resumed.new_session(self.fetcher, "/scholar?cites=1")
         self.assertIsInstance(session, BatchFetchSession)
         self.assertEqual(session.citations, [], "session 只装这一轮的行，不复制桶")
@@ -53,13 +53,13 @@ class BucketConversionTests(FetcherTestCase):
             for key in self.fetcher._citation_identity_keys(row):
                 self.assertIn(key, keys)
 
-        fresh = Bucket.from_persisted(2025, rows, {})
+        fresh = PaperBucket.from_persisted(2025, rows, {})
         session2 = fresh.new_session(self.fetcher, "/scholar?cites=1")
         self.assertEqual(session2.start_index, 0)
         self.assertEqual(session2._known_keys, {}, "从头扫时不带已知身份（要让列表的每一行都数到）")
 
     def test_absorb_appends_new_rows_and_advances_the_position(self):
-        bucket = Bucket.from_persisted(2025, [_row("A", "cid-a")], {}, resume_offset=10)
+        bucket = PaperBucket.from_persisted(2025, [_row("A", "cid-a")], {}, resume_offset=10)
         session = bucket.new_session(self.fetcher, "/scholar?cites=1", start_index=10)
         session._start_index = 14          # 这一轮从 10 数到 14
         session._citations = [_row("C", "cid-c")]
@@ -71,7 +71,7 @@ class BucketConversionTests(FetcherTestCase):
         self.assertEqual(bucket.resume_offset, 0, "正常收尾后不再续跑")
 
     def test_absorb_keeps_the_bucket_on_empty_page(self):
-        bucket = Bucket.from_persisted(2025, [_row("A", "cid-a")], {}, resume_offset=10)
+        bucket = PaperBucket.from_persisted(2025, [_row("A", "cid-a")], {}, resume_offset=10)
         bucket.termination_reason = "empty_page"
         session = bucket.new_session(self.fetcher, "/scholar?cites=1", start_index=10)
         session._start_index = 10
@@ -81,7 +81,7 @@ class BucketConversionTests(FetcherTestCase):
         self.assertEqual(bucket.resume_offset, 10, "空页不推进，保留续跑位置")
 
     def test_absorb_merges_a_same_identity_row_instead_of_duplicating(self):
-        bucket = Bucket.from_persisted(2025, [_row("A", "cid-a")], {}, resume_offset=0)
+        bucket = PaperBucket.from_persisted(2025, [_row("A", "cid-a")], {}, resume_offset=0)
         session = bucket.new_session(self.fetcher, "/scholar?cites=1", start_index=0)
         session._citations = [_row("A", "cid-a", cite={"mla": "m"})]
         session._start_index = 1
@@ -92,7 +92,7 @@ class BucketConversionTests(FetcherTestCase):
                          "同身份的行：旧行留下，把 cite 并进去")
 
     def test_absorb_with_replace_rebuilds_from_the_session(self):
-        bucket = Bucket.from_persisted(2025, [_row("A", "cid-a"), _row("B", "cid-b")], {})
+        bucket = PaperBucket.from_persisted(2025, [_row("A", "cid-a"), _row("B", "cid-b")], {})
         session = bucket.new_session(self.fetcher, "/scholar?cites=1", start_index=0)
         session._citations = [_row("C", "cid-c")]
         session._start_index = 1

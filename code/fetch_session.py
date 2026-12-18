@@ -1,8 +1,9 @@
 """
 code/fetch_session.py — Per-fetch session dataclasses.
 
-BatchFetchSession — single paginated fetch from one URL.
-YearFetchSession  — wraps one BatchFetchSession per year for year-mode papers.
+BatchFetchSession — one paginated fetch from one URL: this round only.
+PaperBucket       — one year's persisted state (rows + diagnostics), converted to/from a session.
+YearFetchSession  — the current round's cross-year state for one paper (probe, pending progress).
 
 These replace the previous FetchContext + closure-based state management.
 """
@@ -11,8 +12,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
-from code.citation_models import ResumeState, FetchPolicy, YearRecord
-from code.output_state import PaperFetchState
 from code.common import SCHOLAR_PAGE_SIZE
 from code.config import SHORT_WALK_REWIND_ROWS
 from code.log_utils import run_log
@@ -52,7 +51,7 @@ class BatchFetchSession:
     # 尾部重走时，开头这么多行是**已经抓过**的（同一段页面再取一遍拿的是同样的行），
     # 直接跳过，避免把重复行当成新行加进来。
     _resume_skip: int = 0
-    # 这一轮开始时"已知的身份 -> 标签"（由持有持久化数据的一方经 Bucket.new_session 传入；
+    # 这一轮开始时"已知的身份 -> 标签"（由持有持久化数据的一方经 PaperBucket.new_session 传入；
     # 续跑时是桶里已有的行，用来判重；从头扫时为空）。
     _known_keys: dict = field(default_factory=dict)
 
@@ -277,17 +276,17 @@ class BatchFetchSession:
 
 
 # ---------------------------------------------------------------------------
-# Bucket — one year's persisted state
+# PaperBucket — one year's persisted state
 # ---------------------------------------------------------------------------
 
 @dataclass
-class Bucket:
+class PaperBucket:
     """某一年**已经持久化**下来的状态（跨运行存在），与一次抓取的 session 区分开。
 
     * `BatchFetchSession` 只描述**这一轮**：从哪个位置开始翻页、这一轮从页面拿到多少行
       （`rows_seen`）、其中多少重复（`dedup_count`）、真正新增多少（`added_count`），以及翻页位置
       （`start_index`）。run 一结束就不要了。
-    * `Bucket` 描述**这一年现在有什么**：存下来的行（`citations`，不同作品）、列表里数到的位置
+    * `PaperBucket` 描述**这一年现在有什么**：存下来的行（`citations`，不同作品）、列表里数到的位置
       （`seen_total`，含重复行、跨中断累计）、探针声称的条数（`histogram_count`）、连续短年的
       计数与挂起标记（`short_attempts` / `stalled` / `stalled_probe`）、下次从第几条接着抓
       （`resume_offset`）。它落盘在 `_fetch_state` 的 `year_records` + `citations` +
@@ -297,8 +296,8 @@ class Bucket:
     `cached_total = len(citations)`、`dedup_count = seen_total − cached_total`（≥0）。
 
     两种对象之间只经下面两个函数转换：
-    `Bucket.new_session()`（Bucket → 这一轮的 Session）与
-    `Bucket.absorb()`（Session → 更新后的 Bucket）。
+    `PaperBucket.new_session()`（PaperBucket → 这一轮的 Session）与
+    `PaperBucket.absorb()`（Session → 更新后的 PaperBucket）。
     """
 
     year: int
@@ -323,11 +322,11 @@ class Bucket:
         """`seen_total − cached_total`：列表里数到但没存成新行的那些行（≥ 0）。"""
         return max(0, int(self.seen_total or 0) - len(self.citations))
 
-    # -- 持久化形状 <-> Bucket ------------------------------------------------
+    # -- 持久化形状 <-> PaperBucket ------------------------------------------------
 
     @classmethod
     def from_persisted(cls, year, citations=None, diagnostic=None, resume_offset=0):
-        """由落盘形状建 Bucket：citations 列表 + year diagnostic + partial_year_start。"""
+        """由落盘形状建 PaperBucket：citations 列表 + year diagnostic + partial_year_start。"""
         diag = diagnostic if isinstance(diagnostic, dict) else {}
         rows = list(citations or [])
         histogram = _as_int(diag.get("histogram_count", diag.get("scholar_total")), 0)
@@ -347,7 +346,7 @@ class Bucket:
         )
 
     def diagnostic(self):
-        """Bucket → `year_fetch_diagnostics[year]` 的落盘形状。"""
+        """PaperBucket → `year_fetch_diagnostics[year]` 的落盘形状。"""
         return {
             "year": int(self.year),
             "histogram_count": int(self.histogram_count or 0),
@@ -360,7 +359,7 @@ class Bucket:
             "stalled_probe": int(self.stalled_probe or 0),
         }
 
-    # -- Bucket -> Session ----------------------------------------------------
+    # -- PaperBucket -> Session ----------------------------------------------------
 
     def new_session(self, fetcher, url, fallback_year=None, start_index=None):
         """开新一轮抓取：只带"从第几条开始"与"桶里已有的身份"，不复制桶里的行。
@@ -398,10 +397,10 @@ class Bucket:
                 known.setdefault(key, citation)
         return rows
 
-    # -- Session -> Bucket ----------------------------------------------------
+    # -- Session -> PaperBucket ----------------------------------------------------
 
     def absorb(self, session, fetcher, *, replace=False):
-        """把这一轮 session 的结果并回 Bucket（按身份合并），并推进位置。
+        """把这一轮 session 的结果并回 PaperBucket（按身份合并），并推进位置。
 
         `replace=True`（`--fetch-mode exact` 重建这一年）：桶里旧行不要了，只用这一轮的行。
         否则旧行保留（"抓少了不能删缓存"）；同身份的行把 `cite` / `cid` 并进旧行、不重复追加。
@@ -445,17 +444,14 @@ def _as_int(value, default=0):
 
 @dataclass
 class YearFetchSession:
-    """Year-mode fetch for one paper — replaces FetchContext for year mode.
+    """Year-mode fetch for one paper — the **current round's** state only.
 
-    Contains all per-paper mutable state for a year-based fetch, plus the
-    cross-run baseline (PaperFetchState).  This merges what was previously
-    split between FetchContext + closure variables.
+    Persisted per-year data lives in `PaperBucket`; this holds what the round
+    itself needs: year order / progress, probe counts, diagnostics and the
+    cross-year dedup set.
     """
 
-    # Cross-run baseline
-    baseline: PaperFetchState
-
-    # --- year-segment progress (was FetchContext) --------------------------
+    # --- year-segment progress ----------------------------------------------
     completed_year_segments: set = field(default_factory=set)
     partial_year_start: dict = field(default_factory=dict)
 
@@ -470,40 +466,3 @@ class YearFetchSession:
     dedup_count: int = 0
     year_fetch_diagnostics: dict = field(default_factory=dict)
     counted_new_keys: set = field(default_factory=set)  # cross-year dedup within this paper
-
-    # --- additional session state ------------------------------------------
-    pending_years: list = field(default_factory=list)
-    current_batch: Optional[BatchFetchSession] = None
-    year_records: dict = field(default_factory=dict)   # {year: YearRecord}
-    resume_from: list = field(default_factory=list)
-    fetch_policy: FetchPolicy = field(default_factory=lambda: FetchPolicy(strategy='year'))
-
-    @property
-    def completed_years(self):
-        return sorted(self.year_records.keys())
-
-    @property
-    def all_citations(self):
-        """Merge resume_from with all completed year batches."""
-        result = list(self.resume_from)
-        for year in self.completed_years:
-            batch = self.year_records[year].get('_batch')
-            if batch:
-                result = self._replace_year_bucket(result, year, batch.citations)
-        return result
-
-    @staticmethod
-    def _replace_year_bucket(citations, year, refreshed):
-        kept = [c for c in citations if c.get('year', None) != year]
-        return kept + list(refreshed)
-
-    @classmethod
-    def from_baseline(cls, baseline, pending_years, resume_from=None,
-                      fetch_policy=None):
-        """Create a YearFetchSession from a PaperFetchState baseline."""
-        return cls(
-            baseline=baseline,
-            pending_years=list(pending_years),
-            resume_from=list(resume_from or []),
-            fetch_policy=fetch_policy or FetchPolicy(strategy='year'),
-        )

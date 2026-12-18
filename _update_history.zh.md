@@ -3474,3 +3474,15 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   `rescanned_from_zero` / `resuming_partial_year` 同源。`--fetch-mode force` 本来就清空状态，不受影响。
 - **测试**：`test_exact_mode_ignores_a_saved_resume_offset`（从 0 抓、20 条齐全、offset 清空）与
   `test_normal_mode_still_resumes_from_the_saved_offset`（普通模式仍从 10 续），去掉修法时前者会失败。
+
+### 2026-12-18：Bucket → PaperBucket；YearFetchSession 清掉未用字段
+
+- `Bucket` 改名 `PaperBucket`（`code/fetch_session.py`，同步 `citation_fetch.py` / 测试 / AGENTS / README）。
+- `YearFetchSession` 只留当轮真正被读的字段：`completed_year_segments` / `partial_year_start` /
+  `probed_year_counts` / `probed_year_count_complete` / `cached_year_counts` / `dedup_count` /
+  `year_fetch_diagnostics` / `counted_new_keys`；删除 `baseline` / `pending_years` / `current_batch` /
+  `year_records` / `resume_from` / `fetch_policy` 及 `completed_years` / `all_citations` /
+  `_replace_year_bucket` / `from_baseline`；两个构造点去掉 `baseline=`。
+- 同日的 exact 模式修复（`--fetch-mode exact` 忽略上次保存的 resume offset、从第 1 页重抓整年，
+  带两条测试）是单独的一条提交，见上一条；本条不含它。
+- 全套 770 OK。

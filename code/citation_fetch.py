@@ -23,7 +23,7 @@ from code.citation_cache import (
     year_record_effective_histogram as _year_effective_histogram,
     year_records_data_complete,
 )
-from code.fetch_session import BatchFetchSession, Bucket
+from code.fetch_session import BatchFetchSession, PaperBucket
 
 from scholarly import scholarly
 import scholarly.publication_parser as _pub_parser
@@ -953,17 +953,17 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 diag['seen_total'] = current_cached + max(0, dedup)
         year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
 
-    # ---- persisted state → Bucket（这一年的持久化数据；session 只活一轮）---------
+    # ---- persisted state → PaperBucket（这一年的持久化数据；session 只活一轮）---------
     buckets = {}
     for _year, _rows in old_year_buckets.items():
         if _year is None:
             continue
-        buckets[_year] = Bucket.from_persisted(
+        buckets[_year] = PaperBucket.from_persisted(
             _year, _rows, year_fetch_diagnostics.get(_year),
             year_ctx.partial_year_start.get(_year, 0))
     for _year, _diag in year_fetch_diagnostics.items():
         if _year not in buckets and isinstance(_diag, dict):
-            buckets[_year] = Bucket.from_persisted(
+            buckets[_year] = PaperBucket.from_persisted(
                 _year, [], _diag, year_ctx.partial_year_start.get(_year, 0))
 
     stop_partial_resume_once_satisfied = (
@@ -1082,7 +1082,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             prev_seen_for_stall = 0
             _bucket = buckets.get(year)
             if _bucket is None:
-                _bucket = Bucket.from_persisted(
+                _bucket = PaperBucket.from_persisted(
                     year, old_year_buckets.get(year, []),
                     year_fetch_diagnostics.get(year),
                     year_ctx.partial_year_start.get(year, 0))
@@ -1122,7 +1122,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 start_index = 0
             resume_page_start = _page_aligned_start(start_index)
             initial_in_page_skip = start_index - resume_page_start
-            resuming_partial_year = _bucket.resume_offset > 0
+            resuming_partial_year = _resume_offset > 0
             cached_count = cached_year_counts.get(year)
             live_count = probed_year_counts.get(year)
             seen_for_log = _bucket.seen_total
@@ -1162,7 +1162,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             for citation in _bucket.citations:
                 old_year_identity_keys.update(fetcher._citation_identity_keys(citation))
 
-            # Bucket → 本轮 session：只带起始位置与已有身份，不带桶里的行
+            # PaperBucket → 本轮 session：只带起始位置与已有身份，不带桶里的行
             year_batch = _bucket.new_session(fetcher, year_url, fallback_year=year,
                                              start_index=start_index)
 
@@ -1230,7 +1230,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                              f"{live_count} — recording termination as empty_page",
                              module="year", indent=2)
 
-            # ---- Session → Bucket：本轮结果并回这一年的持久数据 ----------------
+            # ---- Session → PaperBucket：本轮结果并回这一年的持久数据 ----------------
             prev_cached_total = _bucket.cached_total
             fully_from_head = (start_index == 0)
             if year_termination_reason == 'empty_page':
@@ -1284,7 +1284,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                              f"{year_batch.rows_seen}, dedup={year_batch.dedup_count}, "
                              f"added={year_batch.added_count}",
                              module="year", indent=2)
-            # 年记录的诊断字段由 Bucket 一次写定（dedup_count 是派生量）
+            # 年记录的诊断字段由 PaperBucket 一次写定（dedup_count 是派生量）
             _bucket.histogram_count = live_count_for_diag
             _bucket.seen_total = year_seen_total
             _bucket.termination_reason = year_termination_reason

@@ -3153,3 +3153,19 @@ year 模式的 `_build_year_fetch_diagnostics` 也是 `cached_total + dedup_coun
 `--fetch-mode exact` 的语义是"用这一轮的结果重建这一年"。如果上一轮中断过，`partial_year_start` 还有值，
 续着 offset 抓就只会拿到 suffix，`absorb(replace=True)` 会把缓存前缀删掉；`seen_total` 是位置游标，
 仍然能到 histogram，于是年会被判"完整"（缺了前面 100 条）。修法是 exact 一律从第 1 页开始、忽略 offset。
+
+## 2026-12-18：PaperBucket 命名；YearFetchSession 只留当轮状态
+
+- `Bucket` → `PaperBucket`。名字里的 Paper 指"一篇论文的持久化引用数据"；实现上 year 模式下**每年一个**
+  实例（`cached_total` 是这一年的行数），direct 模式目前**没有**用它（见下）。
+- `YearFetchSession` 删掉的字段在删前用 grep 确认无人读取（`baseline` 只被 `from_baseline` 用，而
+  `from_baseline` 从未被调用）；删后 `fetch_session.py` 里 `ResumeState`/`FetchPolicy`/`YearRecord`/
+  `PaperFetchState` 的 import 也一并去掉。现在这个类只装当轮：完成段/续跑位置、探针计数、
+  缓存分布、dedup 计数、诊断、跨年 dedup 键。
+- **year / direct 是否一致**：不一致。year 模式走 `PaperBucket.from_persisted → new_session → absorb →
+  diagnostic()`，桶的口径是"已经存下来的行 + 位置游标"，`seen_total` 是跨中断累计的列表位置。
+  direct 模式不建 PaperBucket：它用 `BatchFetchSession` 从第 1 页抓整表，另用
+  `_build_direct_fetch_diagnostics()` 存本趟的计数（`seen_total = len(fresh)+dedup`、
+  `cached_total = len(fresh)`），`is_data_complete` 比 `seen_total >= scholar_total`。原因是 direct
+  跨运行总是从头重抓、不保存续跑 offset（`direct_resume_state` 只在同一轮内用），没有"桶 + 位置"
+  需要持久化。若要统一，需要把 direct 的 seen/cached 改成桶口径并改完成判定与现有测试，属于行为变更。
