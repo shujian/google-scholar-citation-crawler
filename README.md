@@ -666,7 +666,7 @@ code/
   citation_io.py             # Cache I/O, status derivation, citations Excel output
   citation_models.py         # YearRecord, ResumeState, FetchPolicy dataclasses
   citation_fetch.py          # fetch_citations_with_progress + fetch_by_year engine
-  fetch_session.py           # BatchFetchSession, YearFetchSession
+  fetch_session.py           # BatchFetchSession, Bucket, YearFetchSession
   output_state.py            # PaperFetchState / PaperState + output _fetch_state read/write
   citation_index.py          # Immutable citation indices; citations_meta / cite files
   papers_maintenance.py      # Papers-directory create / rename / merge / archive

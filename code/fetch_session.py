@@ -52,6 +52,9 @@ class BatchFetchSession:
     # 尾部重走时，开头这么多行是**已经抓过**的（同一段页面再取一遍拿的是同样的行），
     # 直接跳过，避免把重复行当成新行加进来。
     _resume_skip: int = 0
+    # 这一轮开始时"已知的身份 -> 标签"（由持有持久化数据的一方经 Bucket.new_session 传入；
+    # 续跑时是桶里已有的行，用来判重；从头扫时为空）。
+    _known_keys: dict = field(default_factory=dict)
 
     # -- properties ----------------------------------------------------------
 
@@ -150,6 +153,8 @@ class BatchFetchSession:
         `stalled` verdict.
         Returns self (for chaining).
         """
+        if seen_keys is None:
+            seen_keys = self._known_keys
         attempt = 0
         initial = (list(self._citations), self._start_index,
                    self._dedup_count, self._new_count)
@@ -269,6 +274,169 @@ class BatchFetchSession:
         else:
             self._termination_reason = 'iterator_exhausted'
         self._finished = True
+
+
+# ---------------------------------------------------------------------------
+# Bucket — one year's persisted state
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Bucket:
+    """某一年**已经持久化**下来的状态（跨运行存在），与一次抓取的 session 区分开。
+
+    * `BatchFetchSession` 只描述**这一轮**：从哪个位置开始翻页、这一轮从页面拿到多少行
+      （`rows_seen`）、其中多少重复（`dedup_count`）、真正新增多少（`added_count`），以及翻页位置
+      （`start_index`）。run 一结束就不要了。
+    * `Bucket` 描述**这一年现在有什么**：存下来的行（`citations`，不同作品）、列表里数到的位置
+      （`seen_total`，含重复行、跨中断累计）、探针声称的条数（`histogram_count`）、连续短年的
+      计数与挂起标记（`short_attempts` / `stalled` / `stalled_probe`）、下次从第几条接着抓
+      （`resume_offset`）。它落盘在 `_fetch_state` 的 `year_records` + `citations` +
+      `partial_year_start` 里。
+
+    两个派生量不单独存，只由上面两个字段算出来，避免两处各写一遍：
+    `cached_total = len(citations)`、`dedup_count = seen_total − cached_total`（≥0）。
+
+    两种对象之间只经下面两个函数转换：
+    `Bucket.new_session()`（Bucket → 这一轮的 Session）与
+    `Bucket.absorb()`（Session → 更新后的 Bucket）。
+    """
+
+    year: int
+    citations: list = field(default_factory=list)
+    histogram_count: int = 0
+    seen_total: int = 0
+    termination_reason: str = ""
+    short_attempts: int = 0
+    stalled: bool = False
+    stalled_probe: int = 0
+    resume_offset: int = 0
+
+    # -- 派生量 --------------------------------------------------------------
+
+    @property
+    def cached_total(self):
+        """这一年存下来的不同作品数（桶的长度）。"""
+        return len(self.citations)
+
+    @property
+    def dedup_count(self):
+        """`seen_total − cached_total`：列表里数到但没存成新行的那些行（≥ 0）。"""
+        return max(0, int(self.seen_total or 0) - len(self.citations))
+
+    # -- 持久化形状 <-> Bucket ------------------------------------------------
+
+    @classmethod
+    def from_persisted(cls, year, citations=None, diagnostic=None, resume_offset=0):
+        """由落盘形状建 Bucket：citations 列表 + year diagnostic + partial_year_start。"""
+        diag = diagnostic if isinstance(diagnostic, dict) else {}
+        rows = list(citations or [])
+        histogram = _as_int(diag.get("histogram_count", diag.get("scholar_total")), 0)
+        seen = _as_int(diag.get("seen_total"), None)
+        if seen is None:
+            seen = len(rows)
+        return cls(
+            year=int(year),
+            citations=rows,
+            histogram_count=max(0, histogram),
+            seen_total=max(int(seen), len(rows)),
+            termination_reason=str(diag.get("termination_reason") or ""),
+            short_attempts=max(0, _as_int(diag.get("short_attempts"), 0)),
+            stalled=bool(diag.get("stalled")),
+            stalled_probe=max(0, _as_int(diag.get("stalled_probe"), 0)),
+            resume_offset=max(0, _as_int(resume_offset, 0)),
+        )
+
+    def diagnostic(self):
+        """Bucket → `year_fetch_diagnostics[year]` 的落盘形状。"""
+        return {
+            "year": int(self.year),
+            "histogram_count": int(self.histogram_count or 0),
+            "cached_total": self.cached_total,
+            "seen_total": int(self.seen_total or 0),
+            "dedup_count": self.dedup_count,
+            "termination_reason": self.termination_reason or "iterator_exhausted",
+            "short_attempts": int(self.short_attempts or 0),
+            "stalled": bool(self.stalled),
+            "stalled_probe": int(self.stalled_probe or 0),
+        }
+
+    # -- Bucket -> Session ----------------------------------------------------
+
+    def new_session(self, fetcher, url, fallback_year=None, start_index=None):
+        """开新一轮抓取：只带"从第几条开始"与"桶里已有的身份"，不复制桶里的行。
+
+        `start_index` 为空时用 `resume_offset`；续跑（> 0）才把已有身份作为判重依据，
+        从头扫（0）则不带 —— 列表里的所有行都会被这一轮数一遍。
+        """
+        start = self.resume_offset if start_index is None else max(0, int(start_index or 0))
+        known = {}
+        if start > 0:
+            for citation in self.citations:
+                label = (f"{citation.get('title', '')[:50]} "
+                         f"({citation.get('venue', 'N/A')}, {citation.get('year', '?')}) [cached]")
+                for key in fetcher._citation_identity_keys(citation):
+                    known[key] = label
+        return BatchFetchSession(
+            _url=url,
+            _start_index=start,
+            _known_keys=known,
+            # fallback_year 只为把这一轮的行归到本年（目前由调用方按年循环保证）
+        )
+
+    def preview_citations(self, session, fetcher):
+        """当前桶 + 本轮 session 的并集（按身份去重）——中途保存/日志用，不改 bucket。"""
+        known = {}
+        rows = list(self.citations)
+        for citation in rows:
+            for key in fetcher._citation_identity_keys(citation):
+                known.setdefault(key, citation)
+        for citation in session.citations:
+            if any(key in known for key in fetcher._citation_identity_keys(citation)):
+                continue
+            rows.append(citation)
+            for key in fetcher._citation_identity_keys(citation):
+                known.setdefault(key, citation)
+        return rows
+
+    # -- Session -> Bucket ----------------------------------------------------
+
+    def absorb(self, session, fetcher, *, replace=False):
+        """把这一轮 session 的结果并回 Bucket（按身份合并），并推进位置。
+
+        `replace=True`（`--fetch-mode exact` 重建这一年）：桶里旧行不要了，只用这一轮的行。
+        否则旧行保留（"抓少了不能删缓存"）；同身份的行把 `cite` / `cid` 并进旧行、不重复追加。
+        返回 self。
+        """
+        if replace:
+            self.citations = list(session.citations)
+        else:
+            known = {}
+            for citation in self.citations:
+                for key in fetcher._citation_identity_keys(citation):
+                    known.setdefault(key, citation)
+            for citation in session.citations:
+                target = next((known[k] for k in fetcher._citation_identity_keys(citation)
+                               if k in known), None)
+                if target is None:
+                    self.citations.append(citation)
+                    for key in fetcher._citation_identity_keys(citation):
+                        known.setdefault(key, citation)
+                else:
+                    from code.citation_fetch import _merge_cite_into
+                    _merge_cite_into(target, citation)
+        self.seen_total = max(int(session.start_index or 0), self.cached_total)
+        if session.termination_reason:
+            self.termination_reason = session.termination_reason
+        if self.termination_reason and self.termination_reason != "empty_page":
+            self.resume_offset = 0
+        return self
+
+
+def _as_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 # ---------------------------------------------------------------------------

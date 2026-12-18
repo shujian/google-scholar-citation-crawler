@@ -179,8 +179,8 @@ google-scholar-citation-crawler/
 - `code/cli.py`：只放 `parse_args()`；不 import `scholarly`，工作流不在别处重复。
 - `code/citation_fetch.py`：direct / year 两种模式的抓取引擎（`fetch_citations_with_progress`、
   `fetch_by_year`）。
-- `code/fetch_session.py`：`BatchFetchSession`（单次分页抓取）与 `YearFetchSession`
-  （跨年运行的抓取状态）。
+- `code/fetch_session.py`：`BatchFetchSession`（当轮分页抓取）、`Bucket`（某年持久化数据，
+  经 `new_session()`/`absorb()` 与 session 互转）、`YearFetchSession`（跨年当轮状态）。
 
 **作者与出版信息**
 

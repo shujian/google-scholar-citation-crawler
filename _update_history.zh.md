@@ -3445,3 +3445,22 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
   "inconsistent diagnostics" 再修回（旧快照才可能触发；现有 400 条 year record 全部一致）。
 - **测试**：新增 11 行中断续跑回归、BatchFetchSession 计数恒等式用例；改了旧
   `test_resuming_a_year_page_…` 的说明（年记录 dedup=0 是 seen−cached，不代表本轮没重读）。
+
+### 2026-12-18：Bucket — 年份持久化数据的独立类型
+
+- **背景**：user 明确"fetchsession 都是用于当轮抓取的"；此前年份持久化数据散在
+  `old_year_buckets`（行）、`year_fetch_diagnostics`（诊断）、`partial_year_start`（续跑位置）三个字典里，
+  而且 `BatchFetchSession` 被缓存播种（把行也装进去）—— 它就不再只是"一轮抓取"。
+- **新增 `Bucket`（`code/fetch_session.py`）**：`year` / `citations`（行，去重后） / `histogram_count` /
+  `seen_total`（位置游标） / `termination_reason` / `short_attempts` / `stalled` / `stalled_probe` /
+  `resume_offset`；`cached_total` 与 `dedup_count` 是**只读派生**（不再两处各写一遍）。
+- **转换函数**：`Bucket.from_persisted(...)` / `.diagnostic()` 对接落盘形状；
+  `Bucket.new_session(fetcher, url, start_index=…)` → 只有位置 + 已有身份（续跑时才给）的空 session；
+  `Bucket.absorb(session, fetcher, replace=…)` ← 本轮新增行（按身份合并 / replace 重建，同身份补 cite/cid）；
+  `Bucket.preview_citations(session, fetcher)` 给中途保存用的并集预览。
+- **`BatchFetchSession`**：新增 `_known_keys`（`run(seen_keys=…)` 省略时用它）；year 循环不再
+  `_citations=list(旧桶)` / 不再传 `seen_keys`。
+- **`fetch_by_year`**：循环开始时把年份数据读成 `buckets`，逐年 `Bucket` 改诊断、写回
+  `year_fetch_diagnostics[year]`（唯一出口是 `bucket.diagnostic()`）；`empty_page` / 截断保留 /
+  `force_year_rebuild` 统一走 `Bucket.absorb(replace=…)`。
+- **测试**：`tests/test_bucket.py`（转换、续跑位置、absorb/replace/空页/同身份合并）；全套 768 OK。

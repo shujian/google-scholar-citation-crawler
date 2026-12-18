@@ -3129,3 +3129,21 @@ year 模式的 `_build_year_fetch_diagnostics` 也是 `cached_total + dedup_coun
 - 遗留讨论：`BatchFetchSession._citations` 在 year 续跑时用 `old_year_buckets[year]` 播种，
   所以它是"历史 + 本轮"的混合列表；`added_count` 才是"本轮新增"。后续考虑是否把桶从 batch 里
   拿出来（见与用户的讨论）。
+
+## 2026-12-18：Bucket —— 持久化数据与当轮 Session 的分界
+
+- 上一轮把 `seen_total` 改成位置游标之后，`BatchFetchSession` 的 `_citations` 仍然在 year 续跑时被旧桶
+  播种（`_citations=list(旧桶)`）—— 这就是"一个对象干两件事"：既是本轮抓取，又是年的存盘。于是
+  `len(batch.citations)` 既不是"本轮新增"也不是"这一年的桶"，两个恒等式都没法成立。
+- 现在分成两个类型（`code/fetch_session.py`）：
+  - **BatchFetchSession**（当轮）：`rows_seen = dedup_count + added_count`，`start_index` 是这一轮翻到哪；
+    `_known_keys` 只在续跑时由 Bucket 带入。
+  - **Bucket**（某一年持久化）：`citations`（行）+ `histogram_count` + `seen_total`（位置游标）+ 失败/挂起
+    计数 + `resume_offset`；`cached_total = len(citations)`、`dedup_count = seen_total − cached_total` 是派生。
+- 转换只有两个方向：`Bucket.new_session(...)`（Bucket → session；续跑才把已有身份当 `_known_keys`，
+  从头扫时为空——列表每一行都要被本轮数到）和 `Bucket.absorb(session, ...)`（session → Bucket；默认按身份
+  并集、同身份只补 cite/cid，`replace=True` 是 exact 重建）。中途保存用 `preview_citations()`，不动 Bucket。
+- `fetch_by_year` 里不再直接改 `year_fetch_diagnostics` / `old_year_buckets` / `partial_year_start` 三个平行
+  字典；`Bucket.diagnostic()` 是写诊断的唯一出口。`_prev_diag` 的读取改为 Bucket 字段。
+- 语义保持：从头扫（start_index=0）拿到的行 ≥ 桶 → `replace`（旧行可被删）；拿到得少 → 并集（"抓少了
+  不能删缓存"）；exact/force → `replace`；empty_page → Bucket 原样保留、resume_offset 不动。

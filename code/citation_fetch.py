@@ -23,7 +23,7 @@ from code.citation_cache import (
     year_record_effective_histogram as _year_effective_histogram,
     year_records_data_complete,
 )
-from code.fetch_session import BatchFetchSession
+from code.fetch_session import BatchFetchSession, Bucket
 
 from scholarly import scholarly
 import scholarly.publication_parser as _pub_parser
@@ -953,6 +953,19 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 diag['seen_total'] = current_cached + max(0, dedup)
         year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
 
+    # ---- persisted state → Bucket（这一年的持久化数据；session 只活一轮）---------
+    buckets = {}
+    for _year, _rows in old_year_buckets.items():
+        if _year is None:
+            continue
+        buckets[_year] = Bucket.from_persisted(
+            _year, _rows, year_fetch_diagnostics.get(_year),
+            year_ctx.partial_year_start.get(_year, 0))
+    for _year, _diag in year_fetch_diagnostics.items():
+        if _year not in buckets and isinstance(_diag, dict):
+            buckets[_year] = Bucket.from_persisted(
+                _year, [], _diag, year_ctx.partial_year_start.get(_year, 0))
+
     stop_partial_resume_once_satisfied = (
         is_year
         and bool(year_ctx.partial_year_start)
@@ -1067,21 +1080,17 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             prev_stalled = False
             prev_stalled_probe = 0
             prev_seen_for_stall = 0
-            _prev_diag = year_fetch_diagnostics.get(year)
-            if isinstance(_prev_diag, dict):
-                try:
-                    prev_short_attempts = int(_prev_diag.get('short_attempts') or 0)
-                except (TypeError, ValueError):
-                    prev_short_attempts = 0
-                prev_stalled = bool(_prev_diag.get('stalled'))
-                try:
-                    prev_stalled_probe = int(_prev_diag.get('stalled_probe') or 0)
-                except (TypeError, ValueError):
-                    prev_stalled_probe = 0
-                try:
-                    prev_seen_for_stall = int(_prev_diag.get('seen_total') or 0)
-                except (TypeError, ValueError):
-                    prev_seen_for_stall = 0
+            _bucket = buckets.get(year)
+            if _bucket is None:
+                _bucket = Bucket.from_persisted(
+                    year, old_year_buckets.get(year, []),
+                    year_fetch_diagnostics.get(year),
+                    year_ctx.partial_year_start.get(year, 0))
+                buckets[year] = _bucket
+            prev_short_attempts = _bucket.short_attempts
+            prev_stalled = _bucket.stalled
+            prev_stalled_probe = _bucket.stalled_probe
+            prev_seen_for_stall = _bucket.seen_total
             if prev_stalled and (live_count is None or live_count <= prev_stalled_probe):
                 # 走完两遍都只有这么多条 → "网页信息与 probe 不符"，
                 # 不是没抓全：跳过这一年 ✗，等 probe 涨了再说 ✓。
@@ -1092,9 +1101,9 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 save_progress(fetch_finished=False)
                 continue
             start_index = _resume_start_after_short_attempts(
-                year_ctx.partial_year_start.get(year, 0), prev_short_attempts)
+                _bucket.resume_offset, prev_short_attempts)
             rescanned_from_zero = (start_index == 0
-                                   and year_ctx.partial_year_start.get(year, 0) > 0)
+                                   and _bucket.resume_offset > 0)
             if rescanned_from_zero:
                 # 偏移续跑快、但"位置"会随列表变动而漏行 ✗。
                 # 连续这么多次都没收全 → 干脆从第 1 页重扫一遍，用身份键去重 ✓。
@@ -1105,16 +1114,10 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 start_index = 0
             resume_page_start = _page_aligned_start(start_index)
             initial_in_page_skip = start_index - resume_page_start
-            resuming_partial_year = year in year_ctx.partial_year_start
+            resuming_partial_year = _bucket.resume_offset > 0
             cached_count = cached_year_counts.get(year)
             live_count = probed_year_counts.get(year)
-            # Compute seen the same way as the skip check above so the log
-            # matches what was actually compared.
-            existing_diag_for_log = year_fetch_diagnostics.get(year)
-            seen_for_log = ((existing_diag_for_log or {}).get('seen_total')
-                            if existing_diag_for_log else None)
-            if seen_for_log is None:
-                seen_for_log = cached_count
+            seen_for_log = _bucket.seen_total
 
             if not fetcher.interactive_captcha:
                 fetcher._refresh_scholarly_session()
@@ -1147,22 +1150,13 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             year_dedup_count = 0
             year_progress_saved = False
             counted_new_keys = year_ctx.counted_new_keys  # cross-year dedup within this run
-            existing_year_fresh = list(old_year_buckets.get(year, [])) if start_index > 0 else []
-            year_seen_keys = {}
-            for c in existing_year_fresh:
-                label = f"{c.get('title', '')[:50]} ({c.get('venue', 'N/A')}, {c.get('year', '?')}) [cached]"
-                for key in fetcher._citation_identity_keys(c):
-                    year_seen_keys[key] = label
-
             old_year_identity_keys = set()
-            for citation in (old_year_buckets.get(year) or []):
+            for citation in _bucket.citations:
                 old_year_identity_keys.update(fetcher._citation_identity_keys(citation))
 
-            year_batch = BatchFetchSession(
-                _url=year_url,
-                _citations=list(existing_year_fresh),
-                _start_index=start_index,
-            )
+            # Bucket → 本轮 session：只带起始位置与已有身份，不带桶里的行
+            year_batch = _bucket.new_session(fetcher, year_url, fallback_year=year,
+                                             start_index=start_index)
 
             def _on_year_citation(info, identity_keys, is_new, is_dupe, existing_label):
                 nonlocal year_new_count
@@ -1183,7 +1177,8 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                         year_new_count += 1
                     elif not any(k in old_year_identity_keys for k in identity_keys):
                         year_new_count += 1
-                    fresh_year_buckets[year] = list(year_batch.citations)
+                    # 预览（供中途保存）：桶的行 + 本轮 session 的行，按身份去重
+                    fresh_year_buckets[year] = _bucket.preview_citations(year_batch, fetcher)
                     fresh_citations[:] = current_citations(complete=True)
                     count = len(fresh_citations)
                     run_log.debug(f"[{count}] {info['title'][:55]}...",
@@ -1193,7 +1188,8 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 nonlocal year_progress_saved, year_dedup_count, year_new_count
                 _run_page_cite_hook(fetcher, batch)
                 year_dedup_count = batch.dedup_count
-                year_ctx.partial_year_start[year] = _page_aligned_start(batch.start_index)
+                _bucket.resume_offset = _page_aligned_start(batch.start_index)
+                year_ctx.partial_year_start[year] = _bucket.resume_offset
                 save_progress(fetch_finished=False, batch=batch)
                 year_progress_saved = True
                 if batch.items_on_page >= SCHOLAR_PAGE_SIZE:
@@ -1205,7 +1201,6 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             year_batch.run(
                 fetcher,
                 fallback_year=year,
-                seen_keys=year_seen_keys,
                 old_cache_identity_keys=old_cache_identity_keys,
                 on_citation=_on_year_citation,
                 on_page_complete=_on_year_page_complete,
@@ -1227,60 +1222,43 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                              f"{live_count} — recording termination as empty_page",
                              module="year", indent=2)
 
-            cached_bucket = list(old_year_buckets.get(year) or [])
-            year_bucket_count = len(year_batch.citations)
+            # ---- Session → Bucket：本轮结果并回这一年的持久数据 ----------------
+            prev_cached_total = _bucket.cached_total
+            fully_from_head = (start_index == 0)
             if year_termination_reason == 'empty_page':
                 # A page with no rows while the histogram promises some is an
                 # empty/blocked/interstitial response, not an authoritative
-                # "this year has nothing".  Do not touch the year's bucket (the
-                # cached citations stay exactly where they are) and leave the
-                # year incomplete so it is retried.
-                fresh_year_buckets.pop(year, None)
-                year_bucket_count = len(cached_bucket)
-                run_log.warn(f"Year {year}: keeping {year_bucket_count} cached "
+                # "this year has nothing".  Keep the bucket untouched and leave
+                # the year incomplete so it is retried.
+                _bucket.termination_reason = 'empty_page'
+                run_log.warn(f"Year {year}: keeping {_bucket.cached_total} cached "
                              f"citation(s); an empty page is not an authoritative rebuild",
                              module="year", indent=2)
-            elif len(year_batch.citations) < len(cached_bucket) and not force_year_rebuild:
-                # A fetch must never delete citations it did not return.  A full
-                # re-scan started at page 0 seeds the batch empty, so a truncated
-                # or blocked page (or a lossy year filter) comes back with fewer
-                # rows than the cache; keep the cached rows and add the new ones.
-                # exact mode (force_year_rebuild) deliberately rebuilds the
-                # bucket from Scholar, so it is exempt.
-                cached_by_key = {}
-                for citation in cached_bucket:
-                    for key in fetcher._citation_identity_keys(citation):
-                        cached_by_key.setdefault(key, citation)
-                extra = []
-                for citation in year_batch.citations:
-                    target = next((cached_by_key[key]
-                                   for key in fetcher._citation_identity_keys(citation)
-                                   if key in cached_by_key), None)
-                    if target is None:
-                        extra.append(citation)
-                    else:
-                        # 同一身份：缓存行留下 ✓，但**把这一行的 Cite 数据并进去** ✓
-                        # （逐页抓来的 `cite` 不许因为"只保留缓存"而丢 ✗）
-                        _merge_cite_into(target, citation)
-                merged_bucket = cached_bucket + extra
-                fresh_year_buckets[year] = merged_bucket
-                year_bucket_count = len(merged_bucket)
-                run_log.warn(f"Year {year}: fetch returned {len(year_batch.citations)} < "
-                             f"{len(cached_bucket)} cached; keeping the cached rows "
-                             f"({len(merged_bucket)} total)", module="year", indent=2)
             else:
-                fresh_year_buckets[year] = list(year_batch.citations)
+                # 从头扫（start_index=0）且拿到的行不少于缓存 → 以本轮为准（旧行可以被删）；
+                # 拿得少说明被截断 → 只并集（"抓少了不能删缓存"）；exact 模式强制重建。
+                _replace = bool(force_year_rebuild
+                                or (fully_from_head
+                                    and len(year_batch.citations) >= prev_cached_total))
+                _bucket.absorb(year_batch, fetcher, replace=_replace)
+                if (fully_from_head and not force_year_rebuild
+                        and len(year_batch.citations) < prev_cached_total):
+                    run_log.warn(f"Year {year}: fetch returned {len(year_batch.citations)} < "
+                                 f"{prev_cached_total} cached; keeping the cached rows "
+                                 f"({_bucket.cached_total} total)", module="year", indent=2)
+            fresh_year_buckets[year] = list(_bucket.citations)
             fresh_citations[:] = current_citations(complete=True)
-            if year_termination_reason != 'empty_page':
+            if _bucket.resume_offset:
+                year_ctx.partial_year_start[year] = _bucket.resume_offset
+            else:
                 year_ctx.partial_year_start.pop(year, None)
+            if year_termination_reason != 'empty_page':
                 year_ctx.completed_year_segments.add(year)
             year_ctx.dedup_count += year_batch.dedup_count
-            live_count_for_diag = live_count if live_count is not None else len(year_batch.citations)
-            # seen_total = 这一年的列表里**数到的行数**（含重复行），与 histogram 同口径。
-            # 用位置游标 `start_index`（续跑时从 `partial_year_start` 接着数、跨中断累计），
-            # 不用"桶 + 本轮 dedup"——中断时进行中的年份没有 diag，那一轮的 dedup 没落盘
-            # （2026-12-18 实测：11 行、含 1 重复，断在第一页后 → 续跑报 10/11）。
-            year_seen_total = max(int(year_batch.start_index or 0), year_bucket_count)
+            live_count_for_diag = live_count if live_count is not None else _bucket.cached_total
+            # seen_total = 这一年的列表里数到的行数（含重复行），与 histogram 同口径；
+            # 位置游标跨中断续跑累计，不靠"桶 + 本轮 dedup"补出来（那一轮的 dedup 可能没落盘）。
+            year_seen_total = max(int(year_batch.start_index or 0), _bucket.cached_total)
             _short_this_attempt = (live_count is not None
                                    and year_seen_total < live_count)
             # 重扫（从第 1 页走完）拿到的条数与上一轮**完全相同** → 这是"网页信息与 probe
@@ -1293,23 +1271,21 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                 run_log.warn(f"Year {year}: stalled — two full scans both hold "
                              f"{year_seen_total} while Scholar claims {live_count}; "
                              f"treating the probe as stale", module="year", indent=2)
-            year_diag = fetcher._build_year_fetch_diagnostics(
-                year,
-                live_count_for_diag,
-                year_bucket_count,
-                year_seen_total - year_bucket_count,
-                year_termination_reason,
-                0 if _stall_now else ((prev_short_attempts + 1) if _short_this_attempt else 0),
-                _stall_now,
-                (live_count if live_count is not None else prev_stalled_probe) if _stall_now else 0,
-            )
             if not year_batch.counts_consistent():
                 run_log.warn(f"Year {year}: row accounting mismatch — rows_seen="
                              f"{year_batch.rows_seen}, dedup={year_batch.dedup_count}, "
                              f"added={year_batch.added_count}",
                              module="year", indent=2)
-            if year_diag is not None:
-                year_fetch_diagnostics[year] = year_diag
+            # 年记录的诊断字段由 Bucket 一次写定（dedup_count 是派生量）
+            _bucket.histogram_count = live_count_for_diag
+            _bucket.seen_total = year_seen_total
+            _bucket.termination_reason = year_termination_reason
+            _bucket.short_attempts = (0 if _stall_now
+                                      else ((prev_short_attempts + 1) if _short_this_attempt else 0))
+            _bucket.stalled = _stall_now
+            _bucket.stalled_probe = ((live_count if live_count is not None else prev_stalled_probe)
+                                     if _stall_now else 0)
+            year_fetch_diagnostics[year] = _bucket.diagnostic()
             year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
             if year_new_count > 0 or fetcher._new_citations_count > 0:
                 run_log.info(f"Year {year} done: {year_new_count} new in year, "
@@ -1324,7 +1300,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             # These used to be two ("compare:" and "status:") describing the
             # same year in the same breath.
             run_log.info(
-                f"Year {year} status: year_total={len(year_batch.citations)}, "
+                f"Year {year} status: year_total={_bucket.cached_total}, "
                 f"year_new={year_new_count}, "
                 f"pages={getattr(getattr(fetcher, '_session_ctx', None), 'current_paper_page_count', 0)}, "
                 f"skipped_years={skipped_years} | "
@@ -1337,14 +1313,10 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
             if not year_progress_saved:
                 save_progress(fetch_finished=False)
 
-            if stop_partial_resume_once_satisfied and resuming_partial_year and live_count is not None and len(year_batch.citations) >= live_count:
-                year_fetch_diagnostics[year] = fetcher._build_year_fetch_diagnostics(
-                    year,
-                    live_count,
-                    len(year_batch.citations),
-                    year_dedup_count,
-                    'partial_resume_completed',
-                )
+            if (stop_partial_resume_once_satisfied and resuming_partial_year
+                    and live_count is not None and _bucket.cached_total >= live_count):
+                _bucket.termination_reason = 'partial_resume_completed'
+                year_fetch_diagnostics[year] = _bucket.diagnostic()
                 year_ctx.year_fetch_diagnostics = dict(year_fetch_diagnostics)
                 run_log.info(f"Year {year}: completed resumed year segment; "
                              f"skipping the remaining years",

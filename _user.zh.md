@@ -4002,3 +4002,9 @@ block，可以继续等待 curl，如果已经解除 block 了，就正常继续
 
 已按上面列的四项改完：BatchFetchSession 增加 rows_seen / added_count（恒等式 rows_seen = dedup + added）、
 year 的 seen_total 改用位置游标 start_index、normalize 不一致时 WARN 修回、补了两条回归用例。
+
+**你的设计**："好的，我们明确一下：fetchsession都是用于当轮抓取的，对于用于持久化的数据，我们好像没有专门的数据结构？那我们定义一个新的类叫做Bucket吧，这可以用来描述你说的持久化的数据，不过需要明确一下这个Bucket和一个fetchsession保存的数据有什么不同。然后通过固定的函数实现bucket、session两者之间的转换。"
+
+已加 `Bucket`（`code/fetch_session.py`）：某一年持久化的数据（存下来的行 + 已数到的位置 + 探针声称条数 +
+短年/挂起计数 + 续跑位置），只经 `Bucket.new_session()`（→ 当轮 session）与 `Bucket.absorb()`（← session）
+与 `BatchFetchSession` 互转。`fetch_by_year` 改用 Bucket 持有年份状态；batch 不再被缓存播种。
