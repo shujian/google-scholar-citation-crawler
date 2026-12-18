@@ -3169,3 +3169,26 @@ year 模式的 `_build_year_fetch_diagnostics` 也是 `cached_total + dedup_coun
   `cached_total = len(fresh)`），`is_data_complete` 比 `seen_total >= scholar_total`。原因是 direct
   跨运行总是从头重抓、不保存续跑 offset（`direct_resume_state` 只在同一轮内用），没有"桶 + 位置"
   需要持久化。若要统一，需要把 direct 的 seen/cached 改成桶口径并改完成判定与现有测试，属于行为变更。
+
+## 2026-12-18：direct 也经 PaperBucket（year / direct 同一条转换）
+
+- 之前 direct 的持久数据只有 `direct_fetch_diagnostics`（`_build_direct_fetch_diagnostics` 现算：
+  `seen_total = len(fresh)+dedup`、`cached_total = len(fresh)`，`is_data_complete` 用 `seen >= scholar_total`），
+  并且 `save_progress` 末尾还会用 `len(citations_to_save) + effective_dedup` 再覆写一遍 —— 与 year 的
+  桶口径（`seen = 位置游标`、`dedup = seen − cached` 派生）同名不同义。
+- 现在 direct = 整篇一个 `PaperBucket(year=None)`：
+  - 构造：`from_persisted(None, old_citations, {'scholar_total': current}, resume_offset=direct_next_index)`；
+    `new_session()` 在续跑（start>0）时把旧行身份交出去，和 year 一样；头扫不带。
+  - 跑完：替换规则与 year 一致——`not resumed_mid_list and len(session.citations) >= bucket.cached_total`
+    才 `replace`，否则并集（同身份只补 cite/cid）；`empty_first_page` 不吸收、保留桶（对应 year 的
+    `empty_page`）；写回 `bucket.target_total`/`termination_reason` 后 `diagnostic()` 即
+    `direct_fetch_diagnostics`（`scholar_total` / `cached_total` / `seen_total` / `dedup_count` /
+    `termination_reason`，键名与旧文件兼容）。
+  - `save_progress`：direct 的 `fresh_citations` 用 `preview_citations(batch)`（旧桶 + 本轮 session），
+    中途诊断同样 `seen=max(batch.start_index, len(preview))`、`dedup=max(0, seen-len)`；
+    `year_ctx.dedup_count` 在 direct 也改成桶派生值，这样顶部 summary（`cached+dedup`）与
+    `direct_fetch_diagnostics` 一致。
+  - 续跑位置：`new_session(start_index=direct_next_index)` 让 `batch.start_index` 从绝对位置起算，
+    保存的 `direct_resume_state.next_index` 才是绝对位置（旧实现从 0 数后缀，连断两次会错位）。
+- 结果：`PaperBucket` 的 `diagnostic()` 按 `year is None` 输出 direct 形状；`target_total` 是唯一目标字段
+  （year 的 `histogram_count` / direct 的 `scholar_total` 只是键名不同）。

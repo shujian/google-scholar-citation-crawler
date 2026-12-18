@@ -40,6 +40,24 @@ class BucketConversionTests(FetcherTestCase):
         empty = PaperBucket.from_persisted(2025, [], {"seen_total": 0})
         self.assertEqual(empty.dedup_count, 0)
 
+    def test_direct_bucket_uses_the_same_fields_with_the_direct_diagnostic_shape(self):
+        diag = {"scholar_total": 48, "cached_total": 7, "seen_total": 7,
+                "dedup_count": 0, "termination_reason": "iterator_exhausted"}
+        bucket = PaperBucket.from_persisted(
+            None, [_row("A", "cid-a"), _row("B", "cid-b")], diag)
+        self.assertIsNone(bucket.year)
+        self.assertEqual(bucket.target_total, 48)
+        self.assertEqual(bucket.seen_total, 7)
+        self.assertEqual(bucket.dedup_count, 5, "dedup 仍是 seen - cached 的派生量")
+        out = bucket.diagnostic()
+        self.assertEqual(out, {
+            "scholar_total": 48,
+            "cached_total": 2,
+            "seen_total": 7,
+            "dedup_count": 5,
+            "termination_reason": "iterator_exhausted",
+        })
+
     def test_new_session_carries_position_and_known_keys_but_not_the_rows(self):
         rows = [_row("A", "cid-a"), _row("B", "cid-b")]
         resumed = PaperBucket.from_persisted(2025, rows, {}, resume_offset=10)

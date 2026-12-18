@@ -281,16 +281,19 @@ class BatchFetchSession:
 
 @dataclass
 class PaperBucket:
-    """某一年**已经持久化**下来的状态（跨运行存在），与一次抓取的 session 区分开。
+    """一块**已经持久化**下来的引用数据（跨运行存在），与一次抓取的 session 区分开。
+
+    两种模式各有一块（year 模式每年一块，direct 模式整篇一块、`year=None`）：
 
     * `BatchFetchSession` 只描述**这一轮**：从哪个位置开始翻页、这一轮从页面拿到多少行
       （`rows_seen`）、其中多少重复（`dedup_count`）、真正新增多少（`added_count`），以及翻页位置
       （`start_index`）。run 一结束就不要了。
-    * `PaperBucket` 描述**这一年现在有什么**：存下来的行（`citations`，不同作品）、列表里数到的位置
-      （`seen_total`，含重复行、跨中断累计）、探针声称的条数（`histogram_count`）、连续短年的
-      计数与挂起标记（`short_attempts` / `stalled` / `stalled_probe`）、下次从第几条接着抓
-      （`resume_offset`）。它落盘在 `_fetch_state` 的 `year_records` + `citations` +
-      `partial_year_start` 里。
+    * `PaperBucket` 描述**这块现在有什么**：存下来的行（`citations`，不同作品）、已数到的位置
+      （`seen_total`，含重复行、跨中断累计）、目标条数（`target_total`：year 是探针的
+      `histogram_count`，direct 是 `scholar_total`）、终止原因、下次从第几条接着抓
+      （`resume_offset`）；year 模式还有连续短年的计数与挂起标记（`short_attempts` / `stalled` /
+      `stalled_probe`）。year 的桶落盘为 `year_fetch_diagnostics[year]` + citations 切片 +
+      `partial_year_start`；direct 的桶落盘为 `direct_fetch_diagnostics` + citations。
 
     两个派生量不单独存，只由上面两个字段算出来，避免两处各写一遍：
     `cached_total = len(citations)`、`dedup_count = seen_total − cached_total`（≥0）。
@@ -300,9 +303,9 @@ class PaperBucket:
     `PaperBucket.absorb()`（Session → 更新后的 PaperBucket）。
     """
 
-    year: int
+    year: Optional[int] = None
     citations: list = field(default_factory=list)
-    histogram_count: int = 0
+    target_total: int = 0
     seen_total: int = 0
     termination_reason: str = ""
     short_attempts: int = 0
@@ -329,14 +332,14 @@ class PaperBucket:
         """由落盘形状建 PaperBucket：citations 列表 + year diagnostic + partial_year_start。"""
         diag = diagnostic if isinstance(diagnostic, dict) else {}
         rows = list(citations or [])
-        histogram = _as_int(diag.get("histogram_count", diag.get("scholar_total")), 0)
+        target = _as_int(diag.get("histogram_count", diag.get("scholar_total")), 0)
         seen = _as_int(diag.get("seen_total"), None)
         if seen is None:
             seen = len(rows)
         return cls(
-            year=int(year),
+            year=int(year) if year is not None else None,
             citations=rows,
-            histogram_count=max(0, histogram),
+            target_total=max(0, target),
             seen_total=max(int(seen), len(rows)),
             termination_reason=str(diag.get("termination_reason") or ""),
             short_attempts=max(0, _as_int(diag.get("short_attempts"), 0)),
@@ -346,10 +349,18 @@ class PaperBucket:
         )
 
     def diagnostic(self):
-        """PaperBucket → `year_fetch_diagnostics[year]` 的落盘形状。"""
+        """PaperBucket → 落盘诊断：year 是 `year_fetch_diagnostics[year]`，direct 是 `direct_fetch_diagnostics`。"""
+        if self.year is None:
+            return {
+                "scholar_total": int(self.target_total or 0),
+                "cached_total": self.cached_total,
+                "seen_total": int(self.seen_total or 0),
+                "dedup_count": self.dedup_count,
+                "termination_reason": self.termination_reason or "iterator_exhausted",
+            }
         return {
             "year": int(self.year),
-            "histogram_count": int(self.histogram_count or 0),
+            "histogram_count": int(self.target_total or 0),
             "cached_total": self.cached_total,
             "seen_total": int(self.seen_total or 0),
             "dedup_count": self.dedup_count,

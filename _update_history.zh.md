@@ -3486,3 +3486,18 @@ Cite 对话框更全的作者/venue —— 写者会把它降级，**不跑**。
 - 同日的 exact 模式修复（`--fetch-mode exact` 忽略上次保存的 resume offset、从第 1 页重抓整年，
   带两条测试）是单独的一条提交，见上一条；本条不含它。
 - 全套 770 OK。
+
+### 2026-12-18：direct 模式也走 PaperBucket（与 year 同口径）
+
+- `PaperBucket` 支持 direct：`year=None`；目标条数统一为 `target_total`（year 写回 `histogram_count`、
+  direct 写回 `scholar_total`）；`diagnostic()` 按模式输出 year / direct 两种诊断字典。
+- direct 抓取改为：`from_persisted(None, old_citations, {scholar_total}, resume_offset=direct_next_index)`
+  → `new_session()` → 跑完 `absorb(replace=……)` → `diagnostic()` 存 `direct_fetch_diagnostics`；
+  每页/中断的中途保存也用 `preview_citations()` 走桶口径。替换规则与 year 相同：从头扫且本轮行数
+  ≥ 桶 → 替换，否则按身份并集；`empty_first_page` 与 year 的 `empty_page` 一样不动桶。
+- 口径变化：direct 的 `seen_total = max(位置游标, 桶大小)`、`cached_total = 桶.citations 数`、
+  `dedup_count = seen − cached`（不再用 `len(fresh)+dedup` 与 `len(fresh)`）；中途保存与最终保存一致。
+- 顺带修正：同一轮内续跑的 direct `BatchFetchSession` 起始位置用绝对偏移，保存的
+  `direct_resume_state.next_index` 不再是后缀内的相对值（连断两次会从错误位置续）。
+- 测试：更新 direct 日志/快照断言（旧 4 + 新 3 → `seen_total=7`），新增 direct 桶诊断与绝对续跑位置用例；
+  全套 772 OK。

@@ -352,6 +352,7 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
         return effective_num_citations
 
     direct_fetch_diagnostics = None
+    direct_bucket = None
     normalized_direct_resume_state = _normalize_direct_resume_state(direct_resume_state)
     direct_next_index = normalized_direct_resume_state['next_index'] if normalized_direct_resume_state else 0
     # A direct scan that resumes at an offset only returns the suffix of the
@@ -457,30 +458,37 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
         nonlocal direct_next_index
         is_year = fetch_policy.get('strategy') == 'year' if fetch_policy else False
         if batch is not None:
-            fresh_citations[:] = list(batch.citations)
             year_ctx.dedup_count = (int(saved_dedup_count or 0)) + batch.dedup_count
-            if not is_year:
+            if is_year:
+                fresh_citations[:] = list(batch.citations)
+            else:
+                # Direct: 与 year 的预览相同 —— 桶里已有的行 + 本轮 session 的行
+                fresh_citations[:] = direct_bucket.preview_citations(batch, fetcher)
                 # Remember how far the direct scan got, so a retry resumes at the
                 # next page instead of re-walking the list from the head (the
-                # offset is written into direct_resume_state below).
+                # offset is written into direct_resume_state below).  This is the
+                # absolute listing position: new_session starts at the saved offset.
                 direct_next_index = batch.start_index
         diagnostics_to_save = direct_fetch_diagnostics
         if diagnostics_to_save is None and not is_year:
             # A direct scan saves per page and on Ctrl+C, i.e. *before* the
-            # post-loop build, so the snapshot used to be written with
-            # direct_fetch_diagnostics=None and fetch_strategy=None.  Reloading it
-            # inferred 'year' from the year_fetch_diagnostics every paper carries
-            # (its direct-mode histogram_total is 0), so an interrupted 2/25 fetch
-            # read as COMPLETE and the remaining citations were never fetched.
-            # Record what is known now; once the scan finishes, the post-loop build
-            # replaces this with the real termination reason.
+            # post-loop build.  Same bucket口径 as the final save: cached_total =
+            # preview rows, seen_total = max(position cursor, preview rows), dedup
+            # derived (so an interrupted scan still reads as incomplete).
+            preview_total = len(fresh_citations)
+            seen_total = max(int(batch.start_index or 0) if batch is not None else 0,
+                             preview_total)
             diagnostics_to_save = _build_direct_fetch_diagnostics(
                 scholar_total=current_scholar_total(),
-                cached_total=len(fresh_citations),
-                seen_total=len(fresh_citations) + year_ctx.dedup_count,
-                dedup_count=year_ctx.dedup_count,
+                cached_total=preview_total,
+                seen_total=seen_total,
+                dedup_count=max(0, seen_total - preview_total),
                 termination_reason='interrupted',
             )
+        if not is_year and diagnostics_to_save is not None:
+            # direct 的 dedup_count 与 year 一致：由桶派生（seen_total - cached_total），
+            # 不是本趟 batch 的 dedup_count。
+            year_ctx.dedup_count = int(diagnostics_to_save.get('dedup_count') or 0)
         citations_to_save = materialized_citations(fetch_finished)
         if not citations_to_save and old_citations:
             citations_to_save = list(old_citations)
@@ -613,9 +621,13 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
             year_fetch_diagnostics=year_ctx.year_fetch_diagnostics,
         )
 
-    # Direct fetch — single BatchFetchSession
-    direct_batch = BatchFetchSession(
-        _url=_direct_request_url(citedby_url, normalized_direct_resume_state),
+    # Direct fetch — 整篇是一个 PaperBucket（year=None），与 year 走同一套转换。
+    direct_bucket = PaperBucket.from_persisted(
+        None, old_citations, {'scholar_total': current_scholar_total()},
+        resume_offset=direct_next_index,
+    )
+    direct_batch = direct_bucket.new_session(
+        fetcher, _direct_request_url(citedby_url, normalized_direct_resume_state),
     )
 
     run_log.debug("Direct fetch mode: no year probe, summary shown after fetch",
@@ -674,8 +686,6 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
         save_progress(fetch_finished=False, batch=direct_batch)
         raise
 
-    fresh_citations[:] = list(direct_batch.citations)
-    year_ctx.dedup_count += direct_batch.dedup_count
     if not direct_batch.counts_consistent():
         run_log.warn(f"Direct fetch: row accounting mismatch — rows_seen="
                      f"{direct_batch.rows_seen}, dedup={direct_batch.dedup_count}, "
@@ -697,13 +707,20 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
                      f"— recording termination as empty_first_page",
                      module="fetch", indent=2)
 
-    direct_fetch_diagnostics = _build_direct_fetch_diagnostics(
-        scholar_total=current_scholar_total(),
-        cached_total=len(fresh_citations),
-        seen_total=len(fresh_citations) + year_ctx.dedup_count,
-        dedup_count=year_ctx.dedup_count,
-        termination_reason=direct_fetch_termination_reason,
-    )
+    # Session → PaperBucket：与 year 同一规则（从头扫且不少于桶 → 替换；否则按身份并集）。
+    # 空首页与 year 的 empty_page 一样：不吸收本轮的空结果，桶与 resume 位置原样保留。
+    if direct_fetch_termination_reason == 'empty_first_page':
+        direct_bucket.seen_total = max(int(direct_batch.start_index or 0),
+                                       direct_bucket.cached_total)
+        direct_bucket.termination_reason = direct_fetch_termination_reason
+    else:
+        _replace = (not resumed_mid_list
+                    and len(direct_batch.citations) >= direct_bucket.cached_total)
+        direct_bucket.absorb(direct_batch, fetcher, replace=_replace)
+        direct_bucket.termination_reason = direct_fetch_termination_reason
+    fresh_citations[:] = list(direct_bucket.citations)
+    year_ctx.dedup_count = direct_bucket.dedup_count
+    direct_fetch_diagnostics = direct_bucket.diagnostic()
     direct_materialized_cache = materialized_citations(False)
     direct_materialized_total = len(direct_materialized_cache)
     cached_year_map = fetcher._year_count_map(direct_materialized_cache)
@@ -719,7 +736,7 @@ def fetch_citations_with_progress(fetcher, year_ctx, citedby_url, _cache_path, t
                   f"cached_unyeared={direct_materialized_total - cached_year_sum}, "
                   f"dedup_num={year_ctx.dedup_count}", module="fetch", indent=2)
     s = direct_fetch_diagnostics
-    new_count = len(fresh_citations)
+    new_count = len(direct_batch.citations)
     total_count = direct_materialized_total
     run_log.info(f"Direct fetch totals: scholar_total={s['scholar_total']}, "
                  f"new={new_count}, total_cached={total_count}, "
@@ -1285,7 +1302,7 @@ def fetch_by_year(fetcher, year_ctx, citedby_url, old_citations, fresh_citations
                              f"added={year_batch.added_count}",
                              module="year", indent=2)
             # 年记录的诊断字段由 PaperBucket 一次写定（dedup_count 是派生量）
-            _bucket.histogram_count = live_count_for_diag
+            _bucket.target_total = live_count_for_diag
             _bucket.seen_total = year_seen_total
             _bucket.termination_reason = year_termination_reason
             _bucket.short_attempts = (0 if _stall_now

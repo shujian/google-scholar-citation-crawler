@@ -179,8 +179,8 @@ google-scholar-citation-crawler/
 - `code/cli.py`：只放 `parse_args()`；不 import `scholarly`，工作流不在别处重复。
 - `code/citation_fetch.py`：direct / year 两种模式的抓取引擎（`fetch_citations_with_progress`、
   `fetch_by_year`）。
-- `code/fetch_session.py`：`BatchFetchSession`（当轮分页抓取）、`PaperBucket`（某年持久化数据，
-  经 `new_session()`/`absorb()` 与 session 互转）、`YearFetchSession`（跨年当轮状态）。
+- `code/fetch_session.py`：`BatchFetchSession`（当轮分页抓取）、`PaperBucket`（持久化数据：year
+  每年一块 / direct 整篇一块，经 `new_session()`/`absorb()` 与 session 互转）、`YearFetchSession`（跨年当轮状态）。
 
 **作者与出版信息**
 
@@ -429,7 +429,7 @@ The program always runs in two sequential phases from `main()`:
 ### Citation fetch strategy
 
 Status is derived from **current counts and diagnostics**, not from persisted `complete` flags:
-- Direct mode: skip when `num_citations_seen >= scholar_total`
+- Direct mode: skip when `num_citations_seen >= scholar_total`（direct 也走 `PaperBucket`：`seen_total = max(游标, 桶大小)`）
 - `stalled`: still incomplete, but `STALL_AFTER_ATTEMPTS` **completed** traversals in a row
   obtained the same number of rows (`fetch_outcome_signature` counts the rows seen and deliberately
   ignores Scholar's targets, which drift between runs even when the listing does not), so retrying
@@ -452,9 +452,8 @@ Status is derived from **current counts and diagnostics**, not from persisted `c
   away. Only `cite` (when the cache has none or fewer formats) and `cid` (when missing) are taken;
   identity fields and every other field stay as the cache has them, and nothing is ever downgraded.
 - Year mode: skip only when **every** year covers its own probe (`seen_total >= histogram_count` in
-  the per-year records) *and* the aggregate holds. The aggregate alone is not enough: years whose
-  bucket exceeds the probe prop up `histogram_total` and can hide a short year, so a paper with
-  unfetched citations would be skipped forever.
+  the per-year records) *and* the aggregate holds. The aggregate alone is not enough: years above
+  their probe prop up `histogram_total` and can hide a short one.
 - `--fetch-mode {rough,normal,exact,force}` controls re-fetch aggressiveness
 - `scholar_changed` flag triggers re-fetch when Scholar count changes even for complete papers
 - **完整性用当前 profile 的 `num_citations` 当目标**（`is_complete(current_scholar_total)` /
@@ -513,10 +512,10 @@ Papers with `>= YEAR_BASED_THRESHOLD (50)` citations switch to year-by-year fetc
   mode `BatchFetchSession.run(min_rows=probe - start)`; if `walked < min_rows`, the session keeps every
   row it already has and resumes from `walked - SHORT_WALK_REWIND_ROWS` (20 = the last two pages,
   `_resume_offset`), skipping those re-fetched rows (`_resume_skip`) instead of appending them twice.
-  A premature end usually means one page in the tail came back empty without a "no results" banner
-  (a 100/213 walk ends that way), so restarting from page 2 would re-download hundreds of pages to fix
-  one empty response. Only a walk that collected nothing starts over. Two identical results mean the
-  end; the existing `short_attempts → rescan from page 1 → stalled` machinery decides when to park.
+  A premature end usually means one tail page came back empty without a "no results" banner;
+  restarting from page 2 would re-download hundreds of pages to fix one empty response. Only a walk
+  that collected nothing starts over. Two identical results mean the end; the existing
+  `short_attempts → rescan from page 1 → stalled` machinery decides when to park.
   Direct mode passes no `min_rows` (a short page there is the normal end of the list).
 - **A zero-row page without a "no results" marker is fetched once more**: `patched_load_url` retries
   the same URL when `empty_page_worth_retrying()` is true (results shell present, zero rows, no

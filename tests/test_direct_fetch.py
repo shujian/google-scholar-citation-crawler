@@ -132,6 +132,62 @@ class DirectFetchTests(FetcherTestCase):
         self.assertEqual(titles, sorted(
             [c["title"] for c in cached_prefix] + [f"New-{idx}" for idx in range(5)]))
 
+    def test_direct_resume_state_stays_absolute_when_a_resumed_scan_saves(self):
+        """同轮续跑保存的 next_index 是列表里的绝对位置，不是后缀内的相对位置。"""
+        cache_path = os.path.join(tempfile.gettempdir(), "paper-direct-resume-advance.json")
+        cached_prefix = [
+            {"title": f"Cached-{i}", "authors": "A", "venue": "V", "year": "2024",
+             "url": f"c{i}", "cites_id": f"cid-c{i}"}
+            for i in range(10)
+        ]
+
+        class ResumeThenInterrupt:
+            def __init__(self):
+                self.items = [
+                    {"bib": {"title": f"New-{i}", "author": ["A"], "venue": "V",
+                             "pub_year": "2024"}, "pub_url": f"n{i}",
+                     "cites_id": f"cid-n{i}"}
+                    for i in range(10)
+                ]
+                self.index = 0
+                self._finished_current_page = False
+                self._items_in_current_page = 0
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if self.index >= 10:
+                    raise KeyboardInterrupt()
+                item = self.items[self.index]
+                self.index += 1
+                self._items_in_current_page = self.index
+                self._finished_current_page = self.index == 10
+                return item
+
+        with patch.object(self.fetcher, "_iter_direct_citedby",
+                          return_value=ResumeThenInterrupt()), \
+             patch("sys.stdout", new_callable=StringIO):
+            with self.assertRaises(KeyboardInterrupt):
+                self.fetcher._fetch_citations_with_progress(
+                    citedby_url="/scholar?cites=123",
+                    cache_path=cache_path,
+                    title="Paper",
+                    num_citations=30,
+                    pub_url="https://example.com/paper",
+                    pub_year="2024",
+                    resume_from=cached_prefix,
+                    direct_resume_state={
+                        "next_index": 10,
+                        "source_scholar_total": 30,
+                        "citedby_url": "/scholar?cites=123",
+                    },
+                )
+
+        saved = self.fetcher._mid_paper_state["Paper"]
+        self.assertEqual(saved["direct_resume_state"]["next_index"], 20,
+                         "从位置 10 续抓了 10 行 → 下一个保存位置是 20")
+
     def test_fetch_citations_with_progress_partial_save_persists_direct_resume_state(self):
         cache_path = os.path.join(tempfile.gettempdir(), "paper-direct-partial-save.json")
 
@@ -1074,7 +1130,17 @@ class DirectFetchTests(FetcherTestCase):
 
         output = fake_stdout.getvalue()
         self.assertIn("Cache totals: cached_total=7", output)
-        self.assertIn("Direct fetch totals: scholar_total=48, new=3, total_cached=7, seen_total=3", output)
+        self.assertIn("Direct fetch totals: scholar_total=48, new=3, total_cached=7, seen_total=7", output)
+        # direct 的诊断与 year 同口径：cached 是桶里行数，seen = max(游标, 桶大小)，
+        # dedup 由 seen - cached 派生（3 条新行 < 4 条旧缓存 → 并集，不替换）。
+        saved = self.fetcher._mid_paper_state["Paper"]
+        self.assertEqual(saved["direct_fetch_diagnostics"], {
+            "scholar_total": 48,
+            "cached_total": 7,
+            "seen_total": 7,
+            "dedup_count": 0,
+            "termination_reason": "iterator_exhausted",
+        })
 
     def test_direct_fetch_recheck_does_not_early_stop(self):
         fetched_items = [
